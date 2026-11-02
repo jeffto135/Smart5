@@ -151,3 +151,31 @@ input[type="range"] {
   margin-bottom: 30px;
 }
 
+/* 🌟 雙螢幕／摺疊展開設備自適應雙欄佈局 (Dual-Pane Layout) */
+.parking-dual-container {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background-color: #0a0a0a;
+}
+
+/* 左屏：地圖主視野 */
+.map-pane-left {
+  flex: 1.2;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+/* 右屏：資訊常駐詳情看板 */
+.detail-pane-right {
+  flex: 1;
+  height: 100%;
+  background: #121212;
+  border-left: 1px solid #2a2a2a;
+  overflow-y: auto;
+  padding: 20px;
+  padding-bottom: env(safe-area-inset-bottom, 30px);
+}
+

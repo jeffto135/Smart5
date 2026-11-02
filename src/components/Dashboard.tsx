@@ -22,6 +22,7 @@ import { TrafficNewsCard } from './TrafficNewsCard';
 import { TrafficNewsModal } from './TrafficNewsModal';
 import { TunnelFeeBar } from './TunnelFeeBar';
 import { TunnelDetailModal } from './TunnelDetailModal';
+import { useScreenLayout } from '../hooks/useScreenLayout';
 
 interface DashboardProps {
   logs: LogEntry[];
@@ -682,471 +683,529 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
+  const { isDualOrExpanded } = useScreenLayout();
+
+  // 1. 緊湊型提醒條（保養、牌照、保險、未填期限）
+  const remindersNode = (
+    <div className="space-y-2.5">
+      {smartInsights.showMaintenanceWarning && (
+        <motion.div 
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-cyber-green/10 border border-cyber-green text-cyber-green flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(204,255,0,0.15)]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">🛠️</span>
+            <span className="text-xs font-mono font-bold truncate">
+              {smartInsights.reminderReason} (當前: {smartInsights.lastOdo.toLocaleString()} KM)
+            </span>
+          </div>
+          <button 
+            onClick={() => {
+              setActualKM(smartInsights.lastOdo.toString());
+              setActualDate(format(new Date(), 'yyyy-MM-dd'));
+              setShowMaintenanceModal(true);
+            }}
+            className="px-3 py-1 rounded-full bg-cyber-green text-black font-mono font-bold text-xs uppercase hover:bg-cyber-green/80 transition-all shadow-sm shrink-0 cursor-pointer"
+          >
+            已回廠
+          </button>
+        </motion.div>
+      )}
+
+      {/* 汽車行政到期緊湊膠囊提醒條 (Pill Style, 高度 44px) */}
+      {vehicleReminders.showLicReminder && vehicleReminders.licExpiryDate && (
+        <motion.div 
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="h-11 px-3.5 sm:px-4 rounded-full bg-amber-500/15 border border-amber-500/70 text-amber-300 flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">⚠️</span>
+            <span className="text-xs font-mono font-bold truncate">
+              {vehicleReminders.licDaysLeft < 0 
+                ? `行車證已過期！請及時辦理續期手續` 
+                : `行車證將於 ${vehicleReminders.licDaysLeft} 天後到期`}
+            </span>
+          </div>
+          <button 
+            onClick={() => openReminderModal('license')}
+            className="px-3 py-1 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-xs uppercase transition-all shadow-[0_0_10px_rgba(245,158,11,0.3)] shrink-0 cursor-pointer"
+          >
+            我已續期
+          </button>
+        </motion.div>
+      )}
+
+      {vehicleReminders.showInsReminder && vehicleReminders.insExpiryDate && (
+        <motion.div 
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="h-11 px-3.5 sm:px-4 rounded-full bg-amber-500/15 border border-amber-500/70 text-amber-300 flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">🛡️</span>
+            <span className="text-xs font-mono font-bold truncate">
+              {vehicleReminders.insDaysLeft < 0 
+                ? `汽車保險已過期！請及時辦理續保` 
+                : `汽車保險將於 ${vehicleReminders.insDaysLeft} 天後到期`}
+            </span>
+          </div>
+          <button 
+            onClick={() => openReminderModal('insurance')}
+            className="px-3 py-1 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-xs uppercase transition-all shadow-[0_0_10px_rgba(245,158,11,0.3)] shrink-0 cursor-pointer"
+          >
+            我已續期
+          </button>
+        </motion.div>
+      )}
+
+      {vehicleReminders.hasMissingDates && !vehicleReminders.showLicReminder && !vehicleReminders.showInsReminder && (
+        <motion.div 
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          onClick={() => openReminderModal('both')}
+          className="h-11 px-3.5 sm:px-4 rounded-full bg-amber-500/10 border border-amber-500/40 text-amber-400 flex items-center justify-between gap-3 shadow-sm cursor-pointer hover:bg-amber-500/15 transition-all"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">⚠️</span>
+            <span className="text-xs font-mono font-bold truncate">未設定行車證/續保日期，點擊啟動智能倒數</span>
+          </div>
+          <span className="text-xs font-mono font-bold text-amber-500 shrink-0">去設定 ➔</span>
+        </motion.div>
+      )}
+    </div>
+  );
+
+  // 2. 三隧分流實時收費條
+  const tunnelFeeBarNode = (
+    <TunnelFeeBar onOpenTunnelDashboard={() => setIsTunnelModalOpen(true)} />
+  );
+
+  // 3. EV Smart Insights 智能續航與用車提醒主卡
+  const smartInsightsNode = (
+    <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 relative overflow-hidden">
+      <div className="absolute top-0 right-0 w-24 h-24 bg-cyber-green/5 blur-[40px] pointer-events-none" />
+      
+      <div className="flex justify-between items-start mb-3">
+        <div>
+          <span className="text-[9px] font-mono uppercase tracking-[0.2em] text-white/40 font-bold">EV SMART INSIGHTS ENGINE</span>
+          <h3 className="text-md font-bold uppercase tracking-wide text-white mt-0.5">智能用車提醒與續航估算</h3>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowHistoryModal(true)}
+            className="text-xs font-mono font-bold text-cyber-green hover:text-cyber-green/80 transition-colors border border-cyber-green/30 bg-cyber-green/5 px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-[0_0_10px_rgba(204,255,0,0.1)] cursor-pointer"
+          >
+            🛠️ 保養日誌
+          </button>
+          <div className="h-7 w-7 rounded-lg bg-cyber-green/10 border border-cyber-green/25 flex items-center justify-center">
+            <span className="text-cyber-green text-sm select-none">🧠</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 mt-2 pt-2 border-t border-white/5">
+        <div className="space-y-1">
+          <span className="text-[10px] font-mono text-white/40 uppercase block">真實剩餘續航 (km)</span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl font-mono font-extrabold text-cyber-green">
+              {smartInsights.remainingRange.toFixed(0)}
+            </span>
+            <span className="text-[10px] font-mono text-white/40 font-bold">KM</span>
+          </div>
+          <span className="text-[9px] text-white/30 block leading-tight">
+            {smartInsights.isEstimatedByOfficial 
+              ? "官方標準估算 (無 7 天行車數據)" 
+              : `基於近 7 天平均電耗 (${smartInsights.avg7DaysEfficiency.toFixed(1)} kWh/100km)`}
+          </span>
+        </div>
+
+        <div className="space-y-1 border-l border-white/5 pl-4">
+          <span className="text-[10px] font-mono text-white/40 uppercase block">當前基準電量</span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl font-mono font-extrabold text-white">
+              {smartInsights.lastSoc}
+            </span>
+            <span className="text-[10px] font-mono text-white/40 font-bold">%</span>
+          </div>
+          <span className="text-[9px] text-white/30 block leading-tight">
+            Smart #5 預設配置 100 kWh 電池 (CLTC 740km)
+          </span>
+        </div>
+      </div>
+
+      {/* 📋 行政限期管理：若上方已有到期警告，則隱藏下方的重複日期顯示 */}
+      {(!vehicleReminders.showLicReminder || !vehicleReminders.showInsReminder) && (
+        <div className="mt-4 pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-3 bg-white/[0.01] -mx-5 -mb-5 px-5 py-3 rounded-b-2xl">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            {!vehicleReminders.showLicReminder && (
+              <div className="space-y-0.5">
+                <span className="text-[9px] font-mono text-white/40 uppercase block">行車證到期日</span>
+                <span className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
+                  <span className={`inline-block w-1.5 h-1.5 rounded-full ${!vehicleReminders.licExpiryDate ? 'bg-white/25' : 'bg-cyber-green'}`} />
+                  {vehicleReminders.licExpiryDate ? format(vehicleReminders.licExpiryDate, 'yyyy-MM-dd') : '未設定'}
+                </span>
+              </div>
+            )}
+            {!vehicleReminders.showInsReminder && (
+              <div className={`space-y-0.5 ${!vehicleReminders.showLicReminder ? 'border-l border-white/5 pl-6' : ''}`}>
+                <span className="text-[9px] font-mono text-white/40 uppercase block">汽車保險到期日</span>
+                <span className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
+                  <span className={`inline-block w-1.5 h-1.5 rounded-full ${!vehicleReminders.insExpiryDate ? 'bg-white/25' : 'bg-cyber-green'}`} />
+                  {vehicleReminders.insExpiryDate ? format(vehicleReminders.insExpiryDate, 'yyyy-MM-dd') : '未設定'}
+                </span>
+              </div>
+            )}
+          </div>
+          <button
+            onClick={() => openReminderModal('both')}
+            className="text-xs font-mono font-bold text-amber-500 hover:text-amber-400 transition-colors border border-amber-500/30 bg-amber-500/5 px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer hover:border-amber-500/65"
+          >
+            ✏️ 變更期限
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  // 4. 運輸署即時交通消息 & 平均能耗 雙指標卡
+  const trafficAndEfficiencyNode = (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <TrafficNewsCard 
+        onOpenModal={() => setShowTrafficNewsModal(true)} 
+        className="min-h-[140px]"
+      />
+      
+      <CyberCard 
+        title="平均能耗" 
+        icon={<Zap size={18} />}
+        className="min-h-[140px]"
+      >
+        <div className="space-y-1">
+          <div className="text-[10px] uppercase opacity-40 font-mono tracking-tight">
+            每 100km 消耗電量
+          </div>
+          <div className="text-3xl font-mono font-bold text-white flex items-baseline gap-1">
+            {stats.avgEfficiency}
+            <span className="text-[12px] opacity-50 uppercase font-sans tracking-widest ml-1">kWh / 100km</span>
+          </div>
+        </div>
+        
+        <div className="mt-4 flex items-center gap-2">
+          {stats.trend === 'up' ? (
+            <div className="flex items-center text-red-500 gap-1 bg-red-500/10 px-2 py-0.5 rounded-full">
+              <ArrowUpRight size={12} />
+              <span className="text-[9px] uppercase font-bold tracking-tighter">近期能耗上升</span>
+            </div>
+          ) : stats.trend === 'down' ? (
+            <div className="flex items-center text-cyber-green gap-1 bg-cyber-green/10 px-2 py-0.5 rounded-full">
+              <ArrowDownRight size={12} />
+              <span className="text-[9px] uppercase font-bold tracking-tighter">近期能耗下降</span>
+            </div>
+          ) : (
+            <div className="flex items-center text-white/30 gap-1 bg-white/5 px-2 py-0.5 rounded-full">
+              <Minus size={12} />
+              <span className="text-[9px] uppercase font-bold tracking-tighter">能耗表現穩定</span>
+            </div>
+          )}
+        </div>
+
+        <div style={{ fontSize: '11px', color: '#888', marginTop: '6px' }}>
+          🏆 打敗 <span style={{ color: '#d4ff00', fontWeight: 'bold' }}>{efficiencyRankPercent}%</span> 同款車友
+        </div>
+      </CyberCard>
+    </div>
+  );
+
+  // 5. 4 大社群快捷按鈕
+  const communityShortcutsNode = (
+    <div className="grid grid-cols-4 gap-2 md:gap-4">
+      <button 
+        onClick={() => {
+          if (activities.length > 0) {
+            localStorage.setItem('evlog_last_seen_activity', activities[activities.length - 1].id);
+          }
+          onActivityClick();
+        }}
+        className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-cyber-green/50 hover:bg-cyber-green/5 transition-all flex flex-col items-center gap-2 md:gap-3"
+      >
+        <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-cyber-green/10 border border-cyber-green/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(204,255,0,0.1)]">
+          <UserCheck size={20} className="text-cyber-green cyber-text-glow md:w-6 md:h-6" />
+        </div>
+        <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-cyber-green text-center">報名活動</div>
+        
+        {hasNewActivity && (
+          <motion.div 
+            animate={{ opacity: [1, 0, 1] }}
+            transition={{ duration: 1.5, repeat: Infinity }}
+            className="absolute top-2.5 right-2.5 w-1.5 h-1.5 md:w-2 md:h-2 bg-cyber-green rounded-full shadow-[0_0_8px_#CCFF00]"
+          />
+        )}
+      </button>
+
+      <button 
+        onClick={() => {
+          if (polls.length > 0) {
+            localStorage.setItem('evlog_last_seen_poll', polls[0].id);
+          }
+          onPollClick();
+        }}
+        className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-cyber-green/50 hover:bg-cyber-green/5 transition-all flex flex-col items-center gap-2 md:gap-3"
+      >
+        <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-cyber-green/10 border border-cyber-green/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(204,255,0,0.1)]">
+          <Vote size={20} className="text-cyber-green cyber-text-glow md:w-6 md:h-6" />
+        </div>
+        <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-cyber-green text-center">即時投票</div>
+        
+        {hasNewPoll && (
+          <motion.div 
+            animate={{ opacity: [1, 0, 1] }}
+            transition={{ duration: 1.5, repeat: Infinity }}
+            className="absolute top-2.5 right-2.5 w-1.5 h-1.5 md:w-2 md:h-2 bg-cyber-green rounded-full shadow-[0_0_8px_#CCFF00]"
+          />
+        )}
+      </button>
+
+      <button 
+        onClick={() => {
+          if (groupBuys.length > 0) {
+            localStorage.setItem('evlog_last_seen_groupbuy', groupBuys[0].id);
+          }
+          onGroupBuyClick();
+        }}
+        className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-[#A3E635]/50 hover:bg-[#A3E635]/5 transition-all flex flex-col items-center gap-2 md:gap-3"
+      >
+        <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-[#A3E635]/10 border border-[#A3E635]/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(163,230,21,0.1)]">
+          <ShoppingBag size={20} className="text-[#A3E635] cyber-text-glow md:w-6 md:h-6" />
+        </div>
+        <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-[#A3E635] text-center">團購市集</div>
+        
+        {hasNewGroupBuy && (
+          <motion.div 
+            animate={{ opacity: [1, 0, 1] }}
+            transition={{ duration: 1.5, repeat: Infinity }}
+            className="absolute top-2.5 right-2.5 w-1.5 h-1.5 md:w-2 md:h-2 bg-[#A3E635] rounded-full shadow-[0_0_8px_#A3E635]"
+          />
+        )}
+      </button>
+
+      <button 
+        onClick={onClubPerksClick}
+        className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-cyber-green/50 hover:bg-cyber-green/5 transition-all flex flex-col items-center gap-2 md:gap-3"
+        id="dashboard_club_perks_btn"
+      >
+        <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-cyber-green/10 border border-cyber-green/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(204,255,0,0.1)]">
+          <Gift size={20} className="text-cyber-green cyber-text-glow md:w-6 md:h-6" />
+        </div>
+        <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-cyber-green text-center">車友福利</div>
+      </button>
+    </div>
+  );
+
+  // 6. 停車/用車快捷操作按鈕
+  const quickActionsNode = (
+    <div className="space-y-3">
+      {/* 🅿️ 實時停車/充電計時器 進行中快捷卡片 */}
+      {getStoredTimer() && (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          onClick={onOpenTimer}
+          className="p-3.5 rounded-2xl bg-cyber-green/15 border-2 border-cyber-green shadow-[0_0_20px_rgba(204,255,0,0.2)] flex items-center justify-between gap-3 cursor-pointer hover:bg-cyber-green/20 transition-all select-none"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-cyber-green text-black flex items-center justify-center font-bold text-base shrink-0">
+              {getStoredTimer()?.type === 'parking' ? '🅿️' : '⚡'}
+            </div>
+            <div>
+              <div className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-cyber-green animate-ping" />
+                <span>{getStoredTimer()?.type === 'parking' ? '停車計時進行中' : '充電計時進行中'}</span>
+                {getStoredTimer()?.location && (
+                  <span className="text-cyber-green">· {getStoredTimer()?.location}</span>
+                )}
+              </div>
+              <p className="text-[10px] font-mono text-white/60 mt-0.5">
+                點擊查看剩餘時限或結束結算 ➔
+              </p>
+            </div>
+          </div>
+          <button 
+            type="button"
+            className="px-3 py-1.5 rounded-xl bg-cyber-green text-black font-mono font-bold text-xs uppercase shadow-[0_0_10px_rgba(204,255,0,0.3)] shrink-0"
+          >
+            結算
+          </button>
+        </motion.div>
+      )}
+
+      {/* 快捷操作按鈕網格 */}
+      <div className="grid grid-cols-2 gap-3">
+        {onOpenTimer && (
+          <button
+            type="button"
+            onClick={onOpenTimer}
+            className="p-3 rounded-2xl bg-white/[0.02] border border-cyber-green/30 hover:border-cyber-green hover:bg-cyber-green/10 transition-all flex items-center justify-between gap-2 group cursor-pointer shadow-[0_0_15px_rgba(204,255,0,0.05)]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-cyber-green/15 border border-cyber-green/30 flex items-center justify-center text-cyber-green group-hover:scale-110 transition-transform shrink-0">
+                <Clock size={16} className="cyber-text-glow" />
+              </div>
+              <div className="text-left min-w-0">
+                <span className="text-xs font-mono font-bold text-white group-hover:text-cyber-green block truncate">
+                  🅿️ 停車/充電計時
+                </span>
+                <span className="text-[9px] font-mono text-white/40 block truncate">
+                  免泊倒數 · 結束結算
+                </span>
+              </div>
+            </div>
+            <span className="text-cyber-green text-xs font-mono font-bold shrink-0">啟動 ➔</span>
+          </button>
+        )}
+
+        {onOpenNewRecord && (
+          <button
+            type="button"
+            onClick={onOpenNewRecord}
+            className="p-3 rounded-2xl bg-white/[0.02] border border-white/10 hover:border-cyber-green hover:bg-cyber-green/10 transition-all flex items-center justify-between gap-2 group cursor-pointer shadow-sm"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white group-hover:text-cyber-green group-hover:scale-110 transition-transform shrink-0">
+                <PlusCircle size={16} />
+              </div>
+              <div className="text-left min-w-0">
+                <span className="text-xs font-mono font-bold text-white group-hover:text-cyber-green block truncate">
+                  ⚡ 記錄用車開支
+                </span>
+                <span className="text-[9px] font-mono text-white/40 block truncate">
+                  充電 · 泊車 · 保養
+                </span>
+              </div>
+            </div>
+            <span className="text-white/60 group-hover:text-cyber-green text-xs font-mono font-bold shrink-0">記帳 ➔</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  // 7. 精簡版當月開支小卡片
+  const expenseCardNode = (
+    <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/10 hover:border-cyber-green/30 transition-all relative overflow-hidden shadow-sm">
+      <div className="absolute top-0 right-0 w-32 h-32 bg-cyber-green/5 blur-3xl pointer-events-none" />
+
+      <div className="flex items-center justify-between mb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-white/50 font-bold flex items-center gap-1.5">
+            <DollarSign size={13} className="text-cyber-green" />
+            <span>{stats.currentMonthLabel} 開支概覽</span>
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <MonthDropdown selectedMonth={selectedMonth} onSelectMonth={onSelectMonth} />
+          <button 
+            onClick={onViewAll}
+            className="text-[11px] font-mono text-cyber-green/80 hover:text-cyber-green flex items-center gap-0.5 transition-colors cursor-pointer ml-1"
+            title="查看記錄頁面月度流水"
+          >
+            <span>明細</span>
+            <ArrowUpRight size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* 3 個核心數值橫向佈局: 總支出 │ 充電 │ 電價 */}
+      <div 
+        onClick={onViewAll}
+        className="grid grid-cols-3 divide-x divide-white/10 p-3 rounded-xl bg-black/40 border border-white/5 cursor-pointer hover:bg-black/60 transition-all"
+      >
+        {/* 總支出 */}
+        <div className="px-2 text-center sm:text-left">
+          <span className="text-[9px] sm:text-[10px] font-mono text-white/40 uppercase block tracking-wider">
+            總支出
+          </span>
+          <div className="text-sm sm:text-base font-mono font-black text-white mt-0.5 truncate">
+            <span className="text-[10px] sm:text-xs text-cyber-green mr-0.5">HK$</span>
+            <span>{expenseStats.totalExpenditure.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
+          </div>
+        </div>
+
+        {/* 充電 */}
+        <div className="px-2 text-center sm:text-left">
+          <span className="text-[9px] sm:text-[10px] font-mono text-white/40 uppercase block tracking-wider">
+            充電
+          </span>
+          <div className="text-sm sm:text-base font-mono font-black text-white mt-0.5 truncate">
+            <span className="text-[10px] sm:text-xs text-cyber-green mr-0.5">HK$</span>
+            <span>{expenseStats.chargingCost.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
+          </div>
+        </div>
+
+        {/* 電價 */}
+        <div className="px-2 text-center sm:text-left">
+          <span className="text-[9px] sm:text-[10px] font-mono text-cyber-green uppercase block tracking-wider">
+            電價
+          </span>
+          <div className="text-sm sm:text-base font-mono font-black text-cyber-green cyber-text-glow mt-0.5 truncate">
+            {expenseStats.avgPricePerKwh !== null ? (
+              <span>HK$ {expenseStats.avgPricePerKwh} <span className="text-[9px] sm:text-[10px] font-normal text-white/40">/ kWh</span></span>
+            ) : (
+              <span className="text-white/40 text-xs sm:text-sm">--</span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
-      {/* 1. 緊湊型天氣/續牌提醒條（僅在觸發時顯示） */}
-      <div className="space-y-2.5">
-        {smartInsights.showMaintenanceWarning && (
-          <motion.div 
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-cyber-green/10 border border-cyber-green text-cyber-green flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(204,255,0,0.15)]"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base shrink-0">🛠️</span>
-              <span className="text-xs font-mono font-bold truncate">
-                {smartInsights.reminderReason} (當前: {smartInsights.lastOdo.toLocaleString()} KM)
+      {isDualOrExpanded ? (
+        /* 雙螢幕 / 展開寬屏雙欄高科技儀表板 */
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+          {/* 左欄 (車況數據艙)：電池 SOC、剩餘里程、保養/續牌提醒、EV Smart Insights 卡、開支概覽、快捷按鈕 */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 px-1">
+              <div className="w-2 h-2 rounded-full bg-cyber-green shadow-[0_0_8px_#CCFF00]" />
+              <span className="text-xs font-mono font-bold uppercase tracking-wider text-white/70">
+                車況數據艙 · COCKPIT TELEMETRY
               </span>
             </div>
-            <button 
-              onClick={() => {
-                setActualKM(smartInsights.lastOdo.toString());
-                setActualDate(format(new Date(), 'yyyy-MM-dd'));
-                setShowMaintenanceModal(true);
-              }}
-              className="px-3 py-1 rounded-full bg-cyber-green text-black font-mono font-bold text-xs uppercase hover:bg-cyber-green/80 transition-all shadow-sm shrink-0 cursor-pointer"
-            >
-              已回廠
-            </button>
-          </motion.div>
-        )}
+            {remindersNode}
+            {smartInsightsNode}
+            {expenseCardNode}
+            {quickActionsNode}
+          </div>
 
-        {/* 汽車行政到期緊湊膠囊提醒條 (Pill Style, 高度 44px) */}
-        {vehicleReminders.showLicReminder && vehicleReminders.licExpiryDate && (
-          <motion.div 
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="h-11 px-3.5 sm:px-4 rounded-full bg-amber-500/15 border border-amber-500/70 text-amber-300 flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base shrink-0">⚠️</span>
-              <span className="text-xs font-mono font-bold truncate">
-                {vehicleReminders.licDaysLeft < 0 
-                  ? `行車證已過期！請及時辦理續期手續` 
-                  : `行車證將於 ${vehicleReminders.licDaysLeft} 天後到期`}
+          {/* 右欄 (實時出行動態)：三隧即時收費條、交通消息、平均能耗與車友排行、4 大社群快捷鍵 */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 px-1">
+              <div className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
+              <span className="text-xs font-mono font-bold uppercase tracking-wider text-white/70">
+                實時出行動態 · MOBILITY DYNAMICS
               </span>
             </div>
-            <button 
-              onClick={() => openReminderModal('license')}
-              className="px-3 py-1 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-xs uppercase transition-all shadow-[0_0_10px_rgba(245,158,11,0.3)] shrink-0 cursor-pointer"
-            >
-              我已續期
-            </button>
-          </motion.div>
-        )}
-
-        {vehicleReminders.showInsReminder && vehicleReminders.insExpiryDate && (
-          <motion.div 
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="h-11 px-3.5 sm:px-4 rounded-full bg-amber-500/15 border border-amber-500/70 text-amber-300 flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base shrink-0">🛡️</span>
-              <span className="text-xs font-mono font-bold truncate">
-                {vehicleReminders.insDaysLeft < 0 
-                  ? `汽車保險已過期！請及時辦理續保` 
-                  : `汽車保險將於 ${vehicleReminders.insDaysLeft} 天後到期`}
-              </span>
-            </div>
-            <button 
-              onClick={() => openReminderModal('insurance')}
-              className="px-3 py-1 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-xs uppercase transition-all shadow-[0_0_10px_rgba(245,158,11,0.3)] shrink-0 cursor-pointer"
-            >
-              我已續期
-            </button>
-          </motion.div>
-        )}
-
-        {vehicleReminders.hasMissingDates && !vehicleReminders.showLicReminder && !vehicleReminders.showInsReminder && (
-          <motion.div 
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            onClick={() => openReminderModal('both')}
-            className="h-11 px-3.5 sm:px-4 rounded-full bg-amber-500/10 border border-amber-500/40 text-amber-400 flex items-center justify-between gap-3 shadow-sm cursor-pointer hover:bg-amber-500/15 transition-all"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base shrink-0">⚠️</span>
-              <span className="text-xs font-mono font-bold truncate">未設定行車證/續保日期，點擊啟動智能倒數</span>
-            </div>
-            <span className="text-xs font-mono font-bold text-amber-500 shrink-0">去設定 ➔</span>
-          </motion.div>
-        )}
-      </div>
-
-      {/* 三隧分時段收費即時狀態條 (Tunnel Fee Bar) */}
-      <TunnelFeeBar onOpenTunnelDashboard={() => setIsTunnelModalOpen(true)} />
-
-      {/* 2. EV 智能續航與能耗卡片 (EV Smart Insights & Efficiency) */}
-      <div className="space-y-4">
-        {/* 智能續航與用車提醒主卡 */}
-        <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-cyber-green/5 blur-[40px] pointer-events-none" />
-          
-          <div className="flex justify-between items-start mb-3">
-            <div>
-              <span className="text-[9px] font-mono uppercase tracking-[0.2em] text-white/40 font-bold">EV SMART INSIGHTS ENGINE</span>
-              <h3 className="text-md font-bold uppercase tracking-wide text-white mt-0.5">智能用車提醒與續航估算</h3>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowHistoryModal(true)}
-                className="text-xs font-mono font-bold text-cyber-green hover:text-cyber-green/80 transition-colors border border-cyber-green/30 bg-cyber-green/5 px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-[0_0_10px_rgba(204,255,0,0.1)] cursor-pointer"
-              >
-                🛠️ 保養日誌
-              </button>
-              <div className="h-7 w-7 rounded-lg bg-cyber-green/10 border border-cyber-green/25 flex items-center justify-center">
-                <span className="text-cyber-green text-sm select-none">🧠</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 mt-2 pt-2 border-t border-white/5">
-            <div className="space-y-1">
-              <span className="text-[10px] font-mono text-white/40 uppercase block">真實剩餘續航 (km)</span>
-              <div className="flex items-baseline gap-1">
-                <span className="text-2xl font-mono font-extrabold text-cyber-green">
-                  {smartInsights.remainingRange.toFixed(0)}
-                </span>
-                <span className="text-[10px] font-mono text-white/40 font-bold">KM</span>
-              </div>
-              <span className="text-[9px] text-white/30 block leading-tight">
-                {smartInsights.isEstimatedByOfficial 
-                  ? "官方標準估算 (無 7 天行車數據)" 
-                  : `基於近 7 天平均電耗 (${smartInsights.avg7DaysEfficiency.toFixed(1)} kWh/100km)`}
-              </span>
-            </div>
-
-            <div className="space-y-1 border-l border-white/5 pl-4">
-              <span className="text-[10px] font-mono text-white/40 uppercase block">當前基準電量</span>
-              <div className="flex items-baseline gap-1">
-                <span className="text-2xl font-mono font-extrabold text-white">
-                  {smartInsights.lastSoc}
-                </span>
-                <span className="text-[10px] font-mono text-white/40 font-bold">%</span>
-              </div>
-              <span className="text-[9px] text-white/30 block leading-tight">
-                Smart #5 預設配置 100 kWh 電池 (CLTC 740km)
-              </span>
-            </div>
-          </div>
-
-          {/* 📋 行政限期管理：若上方已有到期警告，則隱藏下方的重複日期顯示 */}
-          {(!vehicleReminders.showLicReminder || !vehicleReminders.showInsReminder) && (
-            <div className="mt-4 pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-3 bg-white/[0.01] -mx-5 -mb-5 px-5 py-3 rounded-b-2xl">
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                {!vehicleReminders.showLicReminder && (
-                  <div className="space-y-0.5">
-                    <span className="text-[9px] font-mono text-white/40 uppercase block">行車證到期日</span>
-                    <span className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
-                      <span className={`inline-block w-1.5 h-1.5 rounded-full ${!vehicleReminders.licExpiryDate ? 'bg-white/25' : 'bg-cyber-green'}`} />
-                      {vehicleReminders.licExpiryDate ? format(vehicleReminders.licExpiryDate, 'yyyy-MM-dd') : '未設定'}
-                    </span>
-                  </div>
-                )}
-                {!vehicleReminders.showInsReminder && (
-                  <div className={`space-y-0.5 ${!vehicleReminders.showLicReminder ? 'border-l border-white/5 pl-6' : ''}`}>
-                    <span className="text-[9px] font-mono text-white/40 uppercase block">汽車保險到期日</span>
-                    <span className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
-                      <span className={`inline-block w-1.5 h-1.5 rounded-full ${!vehicleReminders.insExpiryDate ? 'bg-white/25' : 'bg-cyber-green'}`} />
-                      {vehicleReminders.insExpiryDate ? format(vehicleReminders.insExpiryDate, 'yyyy-MM-dd') : '未設定'}
-                    </span>
-                  </div>
-                )}
-              </div>
-              <button
-                onClick={() => openReminderModal('both')}
-                className="text-xs font-mono font-bold text-amber-500 hover:text-amber-400 transition-colors border border-amber-500/30 bg-amber-500/5 px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer hover:border-amber-500/65"
-              >
-                ✏️ 變更期限
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* 運輸署即時交通消息 & 平均能耗 雙指標卡 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <TrafficNewsCard 
-            onOpenModal={() => setShowTrafficNewsModal(true)} 
-            className="min-h-[140px]"
-          />
-          
-          <CyberCard 
-            title="平均能耗" 
-            icon={<Zap size={18} />}
-            className="min-h-[140px]"
-          >
-            <div className="space-y-1">
-              <div className="text-[10px] uppercase opacity-40 font-mono tracking-tight">
-                每 100km 消耗電量
-              </div>
-              <div className="text-3xl font-mono font-bold text-white flex items-baseline gap-1">
-                {stats.avgEfficiency}
-                <span className="text-[12px] opacity-50 uppercase font-sans tracking-widest ml-1">kWh / 100km</span>
-              </div>
-            </div>
-            
-            <div className="mt-4 flex items-center gap-2">
-              {stats.trend === 'up' ? (
-                <div className="flex items-center text-red-500 gap-1 bg-red-500/10 px-2 py-0.5 rounded-full">
-                  <ArrowUpRight size={12} />
-                  <span className="text-[9px] uppercase font-bold tracking-tighter">近期能耗上升</span>
-                </div>
-              ) : stats.trend === 'down' ? (
-                <div className="flex items-center text-cyber-green gap-1 bg-cyber-green/10 px-2 py-0.5 rounded-full">
-                  <ArrowDownRight size={12} />
-                  <span className="text-[9px] uppercase font-bold tracking-tighter">近期能耗下降</span>
-                </div>
-              ) : (
-                <div className="flex items-center text-white/30 gap-1 bg-white/5 px-2 py-0.5 rounded-full">
-                  <Minus size={12} />
-                  <span className="text-[9px] uppercase font-bold tracking-tighter">能耗表現穩定</span>
-                </div>
-              )}
-            </div>
-
-            <div style={{ fontSize: '11px', color: '#888', marginTop: '6px' }}>
-              🏆 打敗 <span style={{ color: '#d4ff00', fontWeight: 'bold' }}>{efficiencyRankPercent}%</span> 同款車友
-            </div>
-          </CyberCard>
-        </div>
-      </div>
-
-      {/* 3. 4 大社群金剛快捷鍵（活動、投票、團購、福利） */}
-      <div className="grid grid-cols-4 gap-2 md:gap-4">
-        <button 
-          onClick={() => {
-            if (activities.length > 0) {
-              localStorage.setItem('evlog_last_seen_activity', activities[activities.length - 1].id);
-            }
-            onActivityClick();
-          }}
-          className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-cyber-green/50 hover:bg-cyber-green/5 transition-all flex flex-col items-center gap-2 md:gap-3"
-        >
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-cyber-green/10 border border-cyber-green/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(204,255,0,0.1)]">
-            <UserCheck size={20} className="text-cyber-green cyber-text-glow md:w-6 md:h-6" />
-          </div>
-          <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-cyber-green text-center">報名活動</div>
-          
-          {hasNewActivity && (
-            <motion.div 
-              animate={{ opacity: [1, 0, 1] }}
-              transition={{ duration: 1.5, repeat: Infinity }}
-              className="absolute top-2.5 right-2.5 w-1.5 h-1.5 md:w-2 md:h-2 bg-cyber-green rounded-full shadow-[0_0_8px_#CCFF00]"
-            />
-          )}
-        </button>
-
-        <button 
-          onClick={() => {
-            if (polls.length > 0) {
-              localStorage.setItem('evlog_last_seen_poll', polls[0].id);
-            }
-            onPollClick();
-          }}
-          className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-cyber-green/50 hover:bg-cyber-green/5 transition-all flex flex-col items-center gap-2 md:gap-3"
-        >
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-cyber-green/10 border border-cyber-green/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(204,255,0,0.1)]">
-            <Vote size={20} className="text-cyber-green cyber-text-glow md:w-6 md:h-6" />
-          </div>
-          <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-cyber-green text-center">即時投票</div>
-          
-          {hasNewPoll && (
-            <motion.div 
-              animate={{ opacity: [1, 0, 1] }}
-              transition={{ duration: 1.5, repeat: Infinity }}
-              className="absolute top-2.5 right-2.5 w-1.5 h-1.5 md:w-2 md:h-2 bg-cyber-green rounded-full shadow-[0_0_8px_#CCFF00]"
-            />
-          )}
-        </button>
-
-        <button 
-          onClick={() => {
-            if (groupBuys.length > 0) {
-              localStorage.setItem('evlog_last_seen_groupbuy', groupBuys[0].id);
-            }
-            onGroupBuyClick();
-          }}
-          className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-[#A3E635]/50 hover:bg-[#A3E635]/5 transition-all flex flex-col items-center gap-2 md:gap-3"
-        >
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-[#A3E635]/10 border border-[#A3E635]/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(163,230,21,0.1)]">
-            <ShoppingBag size={20} className="text-[#A3E635] cyber-text-glow md:w-6 md:h-6" />
-          </div>
-          <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-[#A3E635] text-center">團購市集</div>
-          
-          {hasNewGroupBuy && (
-            <motion.div 
-              animate={{ opacity: [1, 0, 1] }}
-              transition={{ duration: 1.5, repeat: Infinity }}
-              className="absolute top-2.5 right-2.5 w-1.5 h-1.5 md:w-2 md:h-2 bg-[#A3E635] rounded-full shadow-[0_0_8px_#A3E635]"
-            />
-          )}
-        </button>
-
-        <button 
-          onClick={onClubPerksClick}
-          className="relative group p-3 md:p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-cyber-green/50 hover:bg-cyber-green/5 transition-all flex flex-col items-center gap-2 md:gap-3"
-          id="dashboard_club_perks_btn"
-        >
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-cyber-green/10 border border-cyber-green/20 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[0_0_15px_rgba(204,255,0,0.1)]">
-            <Gift size={20} className="text-cyber-green cyber-text-glow md:w-6 md:h-6" />
-          </div>
-          <div className="text-[9.5px] md:text-[11px] font-mono font-bold uppercase tracking-wide text-white/70 group-hover:text-cyber-green text-center">車友福利</div>
-        </button>
-      </div>
-
-      {/* 4. 停車/用車快捷操作按鈕 (Parking/Charging & Quick Record) */}
-      <div className="space-y-3">
-        {/* 🅿️ 實時停車/充電計時器 進行中快捷卡片 */}
-        {getStoredTimer() && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            onClick={onOpenTimer}
-            className="p-3.5 rounded-2xl bg-cyber-green/15 border-2 border-cyber-green shadow-[0_0_20px_rgba(204,255,0,0.2)] flex items-center justify-between gap-3 cursor-pointer hover:bg-cyber-green/20 transition-all select-none"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-cyber-green text-black flex items-center justify-center font-bold text-base shrink-0">
-                {getStoredTimer()?.type === 'parking' ? '🅿️' : '⚡'}
-              </div>
-              <div>
-                <div className="text-xs font-mono font-bold text-white flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-cyber-green animate-ping" />
-                  <span>{getStoredTimer()?.type === 'parking' ? '停車計時進行中' : '充電計時進行中'}</span>
-                  {getStoredTimer()?.location && (
-                    <span className="text-cyber-green">· {getStoredTimer()?.location}</span>
-                  )}
-                </div>
-                <p className="text-[10px] font-mono text-white/60 mt-0.5">
-                  點擊查看剩餘時限或結束結算 ➔
-                </p>
-              </div>
-            </div>
-            <button 
-              type="button"
-              className="px-3 py-1.5 rounded-xl bg-cyber-green text-black font-mono font-bold text-xs uppercase shadow-[0_0_10px_rgba(204,255,0,0.3)] shrink-0"
-            >
-              結算
-            </button>
-          </motion.div>
-        )}
-
-        {/* 快捷操作按鈕網格 */}
-        <div className="grid grid-cols-2 gap-3">
-          {onOpenTimer && (
-            <button
-              type="button"
-              onClick={onOpenTimer}
-              className="p-3 rounded-2xl bg-white/[0.02] border border-cyber-green/30 hover:border-cyber-green hover:bg-cyber-green/10 transition-all flex items-center justify-between gap-2 group cursor-pointer shadow-[0_0_15px_rgba(204,255,0,0.05)]"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-cyber-green/15 border border-cyber-green/30 flex items-center justify-center text-cyber-green group-hover:scale-110 transition-transform shrink-0">
-                  <Clock size={16} className="cyber-text-glow" />
-                </div>
-                <div className="text-left min-w-0">
-                  <span className="text-xs font-mono font-bold text-white group-hover:text-cyber-green block truncate">
-                    🅿️ 停車/充電計時
-                  </span>
-                  <span className="text-[9px] font-mono text-white/40 block truncate">
-                    免泊倒數 · 結束結算
-                  </span>
-                </div>
-              </div>
-              <span className="text-cyber-green text-xs font-mono font-bold shrink-0">啟動 ➔</span>
-            </button>
-          )}
-
-          {onOpenNewRecord && (
-            <button
-              type="button"
-              onClick={onOpenNewRecord}
-              className="p-3 rounded-2xl bg-white/[0.02] border border-white/10 hover:border-cyber-green hover:bg-cyber-green/10 transition-all flex items-center justify-between gap-2 group cursor-pointer shadow-sm"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white group-hover:text-cyber-green group-hover:scale-110 transition-transform shrink-0">
-                  <PlusCircle size={16} />
-                </div>
-                <div className="text-left min-w-0">
-                  <span className="text-xs font-mono font-bold text-white group-hover:text-cyber-green block truncate">
-                    ⚡ 記錄用車開支
-                  </span>
-                  <span className="text-[9px] font-mono text-white/40 block truncate">
-                    充電 · 泊車 · 保養
-                  </span>
-                </div>
-              </div>
-              <span className="text-white/60 group-hover:text-cyber-green text-xs font-mono font-bold shrink-0">記帳 ➔</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 5. 精簡版當月開支小卡片 (Compact Expense Card) */}
-      <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/10 hover:border-cyber-green/30 transition-all relative overflow-hidden shadow-sm">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-cyber-green/5 blur-3xl pointer-events-none" />
-
-        <div className="flex items-center justify-between mb-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-white/50 font-bold flex items-center gap-1.5">
-              <DollarSign size={13} className="text-cyber-green" />
-              <span>{stats.currentMonthLabel} 開支概覽</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <MonthDropdown selectedMonth={selectedMonth} onSelectMonth={onSelectMonth} />
-            <button 
-              onClick={onViewAll}
-              className="text-[11px] font-mono text-cyber-green/80 hover:text-cyber-green flex items-center gap-0.5 transition-colors cursor-pointer ml-1"
-              title="查看記錄頁面月度流水"
-            >
-              <span>明細</span>
-              <ArrowUpRight size={13} />
-            </button>
+            {tunnelFeeBarNode}
+            {trafficAndEfficiencyNode}
+            {communityShortcutsNode}
           </div>
         </div>
-
-        {/* 3 個核心數值橫向佈局: 總支出 │ 充電 │ 電價 */}
-        <div 
-          onClick={onViewAll}
-          className="grid grid-cols-3 divide-x divide-white/10 p-3 rounded-xl bg-black/40 border border-white/5 cursor-pointer hover:bg-black/60 transition-all"
-        >
-          {/* 總支出 */}
-          <div className="px-2 text-center sm:text-left">
-            <span className="text-[9px] sm:text-[10px] font-mono text-white/40 uppercase block tracking-wider">
-              總支出
-            </span>
-            <div className="text-sm sm:text-base font-mono font-black text-white mt-0.5 truncate">
-              <span className="text-[10px] sm:text-xs text-cyber-green mr-0.5">HK$</span>
-              <span>{expenseStats.totalExpenditure.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
-            </div>
+      ) : (
+        /* 單螢幕手機：保持原有緊湊單欄自上而下體驗 */
+        <>
+          {remindersNode}
+          {tunnelFeeBarNode}
+          <div className="space-y-4">
+            {smartInsightsNode}
+            {trafficAndEfficiencyNode}
           </div>
-
-          {/* 充電 */}
-          <div className="px-2 text-center sm:text-left">
-            <span className="text-[9px] sm:text-[10px] font-mono text-white/40 uppercase block tracking-wider">
-              充電
-            </span>
-            <div className="text-sm sm:text-base font-mono font-black text-white mt-0.5 truncate">
-              <span className="text-[10px] sm:text-xs text-cyber-green mr-0.5">HK$</span>
-              <span>{expenseStats.chargingCost.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
-            </div>
-          </div>
-
-          {/* 電價 */}
-          <div className="px-2 text-center sm:text-left">
-            <span className="text-[9px] sm:text-[10px] font-mono text-cyber-green uppercase block tracking-wider">
-              電價
-            </span>
-            <div className="text-sm sm:text-base font-mono font-black text-cyber-green cyber-text-glow mt-0.5 truncate">
-              {expenseStats.avgPricePerKwh !== null ? (
-                <span>HK$ {expenseStats.avgPricePerKwh} <span className="text-[9px] sm:text-[10px] font-normal text-white/40">/ kWh</span></span>
-              ) : (
-                <span className="text-white/40 text-xs sm:text-sm">--</span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+          {communityShortcutsNode}
+          {quickActionsNode}
+          {expenseCardNode}
+        </>
+      )}
 
       {showMaintenanceModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

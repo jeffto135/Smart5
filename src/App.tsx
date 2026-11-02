@@ -33,6 +33,7 @@ import { RecordEditModal } from './components/RecordEditModal';
 import { Plus, User as UserIcon, Car, ChevronDown, Home, FileText, MessageSquare, Sun, AlertTriangle, Clock, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { LogEntry, RecordItem } from './types';
+import { useScreenLayout } from './hooks/useScreenLayout';
 
 const getWeatherTip = (warnings: any[]) => {
   const names = warnings.map(w => typeof w === 'string' ? w : w.name).join('');
@@ -59,6 +60,7 @@ const getWeatherTip = (warnings: any[]) => {
 };
 
 export default function App() {
+  const { isDualOrExpanded } = useScreenLayout();
   const [user, setUser] = useState<User | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [view, setView] = useState<'dashboard' | 'entry' | 'settings' | 'history' | 'admin' | 'messages' | 'activityList' | 'pollList' | 'groupBuy' | 'clubPerks'>('dashboard');
@@ -608,7 +610,7 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen ${view === 'admin' ? '' : 'max-w-md mx-auto'} bg-cyber-bg relative overflow-hidden flex flex-col`}>
+    <div className={`min-h-screen ${view === 'admin' ? '' : isDualOrExpanded ? 'max-w-6xl mx-auto' : 'max-w-md mx-auto'} bg-cyber-bg relative overflow-hidden flex flex-col`}>
       <UserProfileGate 
         user={user} 
         userProfile={evStore.userProfile} 
@@ -1111,7 +1113,7 @@ export default function App() {
 
       {/* Bottom Navigation */}
       <div className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-4 pt-2 bg-gradient-to-t from-cyber-bg via-cyber-bg/90 to-transparent pointer-events-none">
-        <div className="max-w-md mx-auto flex justify-between items-center bg-black/60 backdrop-blur-2xl border border-white/10 px-2 py-3 rounded-2xl pointer-events-auto shadow-[0_-15px_35px_rgba(0,0,0,0.6)]">
+        <div className={`${isDualOrExpanded ? 'max-w-xl' : 'max-w-md'} mx-auto flex justify-between items-center bg-black/60 backdrop-blur-2xl border border-white/10 px-2 py-3 rounded-2xl pointer-events-auto shadow-[0_-15px_35px_rgba(0,0,0,0.6)]`}>
           
           {/* Left Side: Home & History */}
           <div className="flex flex-1 justify-around items-center">
