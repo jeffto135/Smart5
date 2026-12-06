@@ -36,8 +36,7 @@ interface LogsHistoryProps {
   logs: LogEntry[];
   records?: RecordItem[];
   vehicle: Vehicle | null;
-  onLogClick: (log: LogEntry) => void;
-  onRecordClick?: (record: RecordItem) => void;
+  onRecordClick: (record: RecordItem & { _source?: 'record' | 'log' }) => void;
   onClose: () => void;
   isLoading?: boolean;
   selectedMonth: string;
@@ -75,7 +74,6 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
   logs = [], 
   records = [],
   vehicle, 
-  onLogClick, 
   onRecordClick,
   onClose, 
   isLoading = false,
@@ -190,9 +188,9 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
         rawLog: l,
         type: logType,
         amountHKD: Number(l.cost) || 0,
-        kwhAdded: kwhEst,
-        location: l.location || (isCharge ? '充電補能' : '日常行車'),
-        notes: isCharge ? '車輛充電日誌' : '行駛日誌',
+        kwhAdded: Number((l as any).kwhAdded ?? kwhEst) || 0,
+        location: l.location || '',
+        notes: (l as any).notes || (isCharge ? '車輛充電日誌' : '行駛日誌'),
         dateStr,
         timeStr,
         timestampMillis,
@@ -594,10 +592,32 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
   };
 
   const handleItemClick = (item: TimelineItem) => {
-    if (item.source === 'record' && item.rawRecord && onRecordClick) {
-      onRecordClick(item.rawRecord);
+    if (item.source === 'record' && item.rawRecord) {
+      onRecordClick({ ...item.rawRecord, _source: 'record' });
     } else if (item.rawLog) {
-      onLogClick(item.rawLog);
+      const l = item.rawLog as any;
+      const isCharge = l.isCharging || l.type === 'charge';
+      const rawLoc = (l.location || '').trim();
+      const batteryCapacity = vehicle?.batteryCapacity || 100;
+      const kwhEst = isCharge && l.batteryDiff ? Number(((l.batteryDiff / 100) * batteryCapacity).toFixed(2)) : 0;
+
+      onRecordClick({
+        id: l.id,
+        userId: l.userId,
+        vehicleId: l.vehicleId,
+        plateNumber: l.plateNumber,
+        type: isCharge ? 'charging' : 'driving',
+        amountHKD: Number(l.cost ?? 0),
+        kwhAdded: Number(l.kwhAdded ?? kwhEst ?? 0),
+        location: rawLoc === '日常行車' ? '' : rawLoc,
+        recordDate: l.timestamp,
+        notes: l.notes || '',
+        odoKM: l.odoKM ?? l.odo ?? l.odometer ?? l.mileage ?? l.km,
+        odometer: l.odometer ?? l.odo ?? l.odoKM ?? l.mileage ?? l.km,
+        currentSOC: l.currentSOC ?? l.soc ?? l.battery ?? l.batteryPercent,
+        consumption: l.consumption !== undefined ? Number(l.consumption) : undefined,
+        _source: 'log'
+      });
     }
   };
 
@@ -1024,7 +1044,9 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex items-center gap-2">
                             <span className="text-xs sm:text-sm font-bold text-white group-hover:text-cyber-green transition-colors truncate">
-                              {item.location || (isCharging ? '充電補能' : '用車記錄')}
+                              {item.location && item.location !== '日常行車'
+                                ? item.location
+                                : (isCharging ? '充電補能' : (item.type === 'driving' || item.type === 'drive' ? '日常行車' : '用車記錄'))}
                             </span>
                             <span className="text-[10px] font-mono text-white/30 shrink-0">
                               {item.timeStr}

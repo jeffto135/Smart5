@@ -8,7 +8,6 @@ import { Dashboard } from './components/Dashboard';
 import { LogEntryForm } from './components/LogEntryForm';
 import { SettingsPage } from './components/Settings';
 import { LogsHistory } from './components/LogsHistory';
-import { LogEditModal } from './components/LogEditModal';
 import { AdminPanel } from './components/AdminPanel';
 import { ActivityList } from './components/ActivityList';
 import { PollList } from './components/PollList';
@@ -29,10 +28,12 @@ import { getHKOIconUrl, handleHKOIconError } from './utils/weatherIcons';
 import { CyberButton } from './components/ui/CyberButton';
 import { CyberCard } from './components/ui/CyberCard';
 import { ParkingTimerModal } from './components/ParkingTimerModal';
-import { RecordEditModal } from './components/RecordEditModal';
+import { RecordEditModal, EditableRecordItem } from './components/RecordEditModal';
 import { Plus, User as UserIcon, Car, ChevronDown, Home, FileText, MessageSquare, Sun, AlertTriangle, Clock, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { LogEntry, RecordItem } from './types';
+import { Timestamp } from 'firebase/firestore';
+import { format } from 'date-fns';
 import { useScreenLayout } from './hooks/useScreenLayout';
 
 const getWeatherTip = (warnings: any[]) => {
@@ -64,8 +65,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [view, setView] = useState<'dashboard' | 'entry' | 'settings' | 'history' | 'admin' | 'messages' | 'activityList' | 'pollList' | 'groupBuy' | 'clubPerks'>('dashboard');
-  const [editingLog, setEditingLog] = useState<LogEntry | null>(null);
-  const [editingRecord, setEditingRecord] = useState<RecordItem | null>(null);
+  const [editingRecord, setEditingRecord] = useState<EditableRecordItem | null>(null);
   const [showParkingTimer, setShowParkingTimer] = useState(false);
   const [entryInitialData, setEntryInitialData] = useState<any>(null);
   const [showAddActionSheet, setShowAddActionSheet] = useState(false);
@@ -145,7 +145,7 @@ export default function App() {
       setIsInitializing(false);
       if (!u) {
         setView('dashboard');
-        setEditingLog(null);
+        setEditingRecord(null);
       }
     });
 
@@ -833,7 +833,6 @@ export default function App() {
                 groupBuys={evStore.groupBuys}
                 userProfile={evStore.userProfile}
                 onRecordMaintenance={evStore.recordMaintenance}
-                onLogClick={setEditingLog}
                 onViewAll={() => setView('history')}
                 onActivityClick={() => setView('activityList')}
                 onPollClick={() => setView('pollList')}
@@ -963,7 +962,6 @@ export default function App() {
                 logs={evStore.logs} 
                 records={evStore.records}
                 vehicle={evStore.vehicle}
-                onLogClick={setEditingLog}
                 onRecordClick={(rec) => setEditingRecord(rec)}
                 onClose={() => setView('dashboard')}
                 isLoading={evStore.loading}
@@ -1037,26 +1035,59 @@ export default function App() {
       </main>
 
       <AnimatePresence>
-        {editingLog && (
-          <LogEditModal 
-            log={editingLog}
-            onSave={(data) => handleUpdateLog(editingLog.id, data)}
-            onDelete={() => handleDeleteLog(editingLog.id)}
-            onClose={() => setEditingLog(null)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
         {editingRecord && (
           <RecordEditModal
             record={editingRecord}
             onSave={async (id, data) => {
-              await evStore.updateRecord(id, data);
+              if (editingRecord._source === 'log') {
+                if (data.type === 'driving' || data.type === 'charging') {
+                  const recordDateObj = data.recordDate instanceof Date ? data.recordDate : new Date(data.recordDate as any);
+                  const safeDate = isNaN(recordDateObj.getTime()) ? new Date() : recordDateObj;
+                  const logPayload: any = {
+                    timestamp: Timestamp.fromDate(safeDate),
+                    date: format(safeDate, 'yyyy-MM-dd'),
+                    cost: Number(data.amountHKD ?? 0),
+                    location: data.location ?? '',
+                    notes: data.notes ?? '',
+                    kwhAdded: data.type === 'charging' ? Number(data.kwhAdded ?? 0) : 0,
+                    isCharging: data.type === 'charging',
+                    type: data.type === 'charging' ? 'charge' : 'drive'
+                  };
+                  if (data.odometer !== undefined) {
+                    logPayload.odometer = Number(data.odometer);
+                    logPayload.odo = Number(data.odometer);
+                  }
+                  if (data.currentSOC !== undefined) {
+                    logPayload.batteryPercent = Number(data.currentSOC);
+                    logPayload.soc = Number(data.currentSOC);
+                  }
+                  if (data.consumption !== undefined) {
+                    logPayload.consumption = Number(data.consumption);
+                  }
+                  await handleUpdateLog(id, logPayload);
+                } else {
+                  await evStore.addRecord({
+                    type: data.type || 'other',
+                    amountHKD: Number(data.amountHKD ?? 0),
+                    kwhAdded: Number(data.kwhAdded ?? 0),
+                    location: data.location ?? '',
+                    notes: data.notes ?? '',
+                    recordDate: data.recordDate,
+                    odometer: editingRecord.odometer
+                  });
+                  await handleDeleteLog(id);
+                }
+              } else {
+                await evStore.updateRecord(id, data);
+              }
               setEditingRecord(null);
             }}
             onDelete={async (id) => {
-              await evStore.deleteRecord(id);
+              if (editingRecord._source === 'log') {
+                await handleDeleteLog(id);
+              } else {
+                await evStore.deleteRecord(id);
+              }
               setEditingRecord(null);
             }}
             onClose={() => setEditingRecord(null)}
@@ -1098,13 +1129,26 @@ export default function App() {
         isOpen={!!catchUpData}
         data={catchUpData}
         onConfirm={() => {
-          const logToEdit = evStore.logs.find(l => l.id === catchUpData.id);
+          const logToEdit = evStore.logs.find(l => l.id === catchUpData.id)
+            || evStore.fleetData.logs.find(l => l.id === catchUpData.id);
           if (logToEdit) {
-            setEditingLog(logToEdit);
-          } else {
-            // If not in standard logs (maybe it was very old?), try fleet logs
-            const fleetLog = evStore.fleetData.logs.find(l => l.id === catchUpData.id);
-            if (fleetLog) setEditingLog(fleetLog);
+            const isCharge = logToEdit.isCharging || logToEdit.type === 'charge';
+            const rawLoc = (logToEdit.location || '').trim();
+            setEditingRecord({
+              id: logToEdit.id,
+              userId: logToEdit.userId,
+              vehicleId: logToEdit.vehicleId,
+              plateNumber: logToEdit.plateNumber,
+              type: isCharge ? 'charging' : 'driving',
+              amountHKD: Number(logToEdit.cost ?? 0),
+              location: rawLoc === '日常行車' ? '' : rawLoc,
+              recordDate: logToEdit.timestamp,
+              notes: (logToEdit as any).notes || '',
+              odoKM: logToEdit.odo ?? logToEdit.odometer,
+              odometer: logToEdit.odometer ?? logToEdit.odo,
+              currentSOC: logToEdit.soc ?? logToEdit.batteryPercent,
+              _source: 'log'
+            });
           }
           setCatchUpData(null);
         }}

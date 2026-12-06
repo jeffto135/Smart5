@@ -33,7 +33,6 @@ interface DashboardProps {
   groupBuys: GroupBuy[];
   userProfile: UserProfile | null;
   onRecordMaintenance?: (actualKM: number, actualDate: string, remarks?: string, cost?: number) => Promise<void>;
-  onLogClick: (log: LogEntry) => void;
   onViewAll: () => void;
   onActivityClick: () => void;
   onPollClick: () => void;
@@ -54,7 +53,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   groupBuys = [],
   userProfile,
   onRecordMaintenance,
-  onLogClick, 
   onViewAll,
   onActivityClick,
   onPollClick,

@@ -1,14 +1,86 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Trash2, Save, X, Calendar, MapPin, DollarSign, Zap, FileText } from 'lucide-react';
+import { Trash2, Save, X } from 'lucide-react';
 import { RecordItem, RecordType } from '../types';
 import { format } from 'date-fns';
+import { ConfirmationModal } from './ui/ConfirmationModal';
+
+export type EditableRecordItem = RecordItem & {
+  _source?: 'record' | 'log';
+  source?: string;
+  mileage?: number;
+  km?: number;
+  odo?: number;
+  soc?: number;
+  battery?: number;
+  batteryPercent?: number;
+  cost?: number;
+  timestamp?: any;
+  date?: string;
+  isCharging?: boolean;
+};
 
 interface RecordEditModalProps {
-  record: RecordItem;
+  record: EditableRecordItem;
   onSave: (recordId: string, data: Partial<RecordItem>) => Promise<void>;
   onDelete: (recordId: string) => Promise<void>;
   onClose: () => void;
+}
+
+const VALID_RECORD_TYPES: RecordType[] = [
+  'driving',
+  'charging',
+  'maintenance',
+  'parking',
+  'accessory',
+  'other'
+];
+
+function normalizeRecordForEdit(rec: EditableRecordItem) {
+  let resolvedType: RecordType = 'driving';
+  if (rec.type && VALID_RECORD_TYPES.includes(rec.type)) {
+    resolvedType = rec.type;
+  } else if ((rec.type as string) === 'charge' || rec.isCharging === true) {
+    resolvedType = 'charging';
+  } else if (rec.source === 'driving_log' || rec._source === 'log' || (rec.type as string) === 'drive' || !rec.type) {
+    resolvedType = 'driving';
+  }
+
+  const rawOdo = rec.odoKM ?? rec.odometer ?? rec.odo ?? rec.totalKM ?? rec.mileage ?? rec.km;
+  const odoStr = rawOdo !== undefined && rawOdo !== null && String(rawOdo) !== '' ? String(rawOdo) : '';
+
+  const rawSoc = rec.currentSOC ?? rec.endSoc ?? rec.soc ?? rec.battery ?? rec.batteryPercent;
+  const socStr = rawSoc !== undefined && rawSoc !== null && String(rawSoc) !== '' ? String(rawSoc) : '';
+
+  const rawLocation = (rec.location || '').trim();
+  const locationStr = rawLocation === '日常行車' ? '' : rawLocation;
+
+  const rawAmount = rec.amountHKD ?? rec.cost ?? 0;
+  const rawKwh = rec.kwhAdded ?? 0;
+
+  const rawDate = rec.recordDate ?? rec.timestamp ?? rec.date;
+  let dateObj = new Date();
+  if (rawDate && typeof (rawDate as any).toDate === 'function') {
+    dateObj = (rawDate as any).toDate();
+  } else if (rawDate) {
+    const parsed = new Date(rawDate as any);
+    if (!isNaN(parsed.getTime())) {
+      dateObj = parsed;
+    }
+  }
+
+  return {
+    type: resolvedType,
+    amountHKD: String(rawAmount),
+    kwhAdded: String(rawKwh),
+    location: locationStr,
+    notes: rec.notes || '',
+    odoKM: odoStr,
+    currentSOC: socStr,
+    consumption: rec.consumption !== undefined && rec.consumption !== null ? String(rec.consumption) : '',
+    dateObj,
+    dateStr: format(dateObj, 'yyyy-MM-dd')
+  };
 }
 
 export const RecordEditModal: React.FC<RecordEditModalProps> = ({
@@ -17,58 +89,71 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
   onDelete,
   onClose
 }) => {
-  const [type, setType] = useState<RecordType>(record.type || 'charging');
-  const [amountHKD, setAmountHKD] = useState<string>(record.amountHKD !== undefined ? String(record.amountHKD) : '0');
-  const [kwhAdded, setKwhAdded] = useState<string>(record.kwhAdded !== undefined ? String(record.kwhAdded) : '0');
-  const [location, setLocation] = useState<string>(record.location || '');
-  const [notes, setNotes] = useState<string>(record.notes || '');
-  const [odoKM, setOdoKM] = useState<string>(record.odoKM !== undefined ? String(record.odoKM) : (record.odometer !== undefined ? String(record.odometer) : ''));
-  const [currentSOC, setCurrentSOC] = useState<string>(record.currentSOC !== undefined ? String(record.currentSOC) : '');
-  const [consumption, setConsumption] = useState<string>(record.consumption !== undefined ? String(record.consumption) : '');
-  
-  const recordDateObj = record.recordDate?.toDate ? record.recordDate.toDate() : new Date(record.recordDate as any);
-  const [dateStr, setDateStr] = useState<string>(format(recordDateObj, 'yyyy-MM-dd'));
+  const initial = normalizeRecordForEdit(record);
+
+  const [type, setType] = useState<RecordType>(initial.type);
+  const [amountHKD, setAmountHKD] = useState<string>(initial.amountHKD);
+  const [kwhAdded, setKwhAdded] = useState<string>(initial.kwhAdded);
+  const [location, setLocation] = useState<string>(initial.location);
+  const [notes, setNotes] = useState<string>(initial.notes);
+  const [odoKM, setOdoKM] = useState<string>(initial.odoKM);
+  const [currentSOC, setCurrentSOC] = useState<string>(initial.currentSOC);
+  const [consumption, setConsumption] = useState<string>(initial.consumption);
+  const [dateStr, setDateStr] = useState<string>(initial.dateStr);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setErrorMsg(null);
     try {
+      const originalTime = format(initial.dateObj, 'HH:mm:ss');
+      const combinedDate = new Date(`${dateStr}T${originalTime}`);
+      const finalDate = isNaN(combinedDate.getTime()) ? new Date(dateStr) : combinedDate;
+
       const updateData: Partial<RecordItem> = {
         type,
         amountHKD: amountHKD ? parseFloat(Number(amountHKD).toFixed(2)) : 0,
         kwhAdded: type === 'charging' && kwhAdded ? parseFloat(Number(kwhAdded).toFixed(2)) : 0,
         location: location.trim(),
         notes: notes.trim(),
-        recordDate: new Date(dateStr) as any
+        recordDate: finalDate as any
       };
 
       if (type === 'driving') {
-        if (odoKM !== '') {
+        if (odoKM !== '' && !isNaN(Number(odoKM))) {
           updateData.odoKM = Number(odoKM);
           updateData.odometer = Number(odoKM);
         }
-        if (currentSOC !== '') updateData.currentSOC = Number(currentSOC);
-        if (consumption !== '') updateData.consumption = Number(consumption);
+        if (currentSOC !== '' && !isNaN(Number(currentSOC))) {
+          updateData.currentSOC = Number(currentSOC);
+        }
+        if (consumption !== '' && !isNaN(Number(consumption))) {
+          updateData.consumption = Number(consumption);
+        }
       }
 
       await onSave(record.id, updateData);
       onClose();
     } catch (err: any) {
-      alert('儲存失敗：' + (err.message || '未知錯誤'));
+      setErrorMsg('儲存失敗：' + (err.message || '未知錯誤'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleDelete = async () => {
-    if (!confirm('確定要永久刪除此筆記錄嗎？')) return;
+  const handleConfirmDelete = async () => {
     setIsSubmitting(true);
+    setErrorMsg(null);
     try {
       await onDelete(record.id);
+      setShowDeleteConfirm(false);
       onClose();
     } catch (err: any) {
-      alert('刪除失敗：' + (err.message || '未知錯誤'));
+      setShowDeleteConfirm(false);
+      setErrorMsg('刪除失敗：' + (err.message || '未知錯誤'));
     } finally {
       setIsSubmitting(false);
     }
@@ -79,20 +164,20 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
   const unitPrice = parsedKwh > 0 ? (parsedAmount / parsedKwh).toFixed(2) : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <motion.div 
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 pb-[85px] sm:pb-6 overflow-y-auto">
+      <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="absolute inset-0 bg-black/85 backdrop-blur-sm"
+        className="fixed inset-0 bg-black/85 backdrop-blur-sm"
         onClick={onClose}
       />
 
-      <motion.div 
+      <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        className="glass-card w-full max-w-md p-6 relative z-10 border-cyber-green/30 space-y-5"
+        className="glass-card w-full max-w-md p-6 relative z-10 border-cyber-green/30 space-y-5 max-h-[calc(100dvh-110px)] overflow-y-auto overscroll-contain custom-scrollbar my-auto"
       >
         <div className="flex justify-between items-center pb-3 border-b border-white/10">
           <div>
@@ -101,10 +186,20 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
               EDIT EXPENSE / CHARGING ENTRY
             </p>
           </div>
-          <button onClick={onClose} className="text-white/40 hover:text-white p-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-white/40 hover:text-white p-1 cursor-pointer"
+          >
             <X size={20} />
           </button>
         </div>
+
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-mono">
+            {errorMsg}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Type Selector */}
@@ -123,7 +218,7 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
                   key={cat.id}
                   type="button"
                   onClick={() => setType(cat.id as RecordType)}
-                  className={`py-2 px-1 text-xs font-mono rounded-xl border transition-all ${
+                  className={`py-2 px-1 text-xs font-mono rounded-xl border transition-all cursor-pointer ${
                     type === cat.id
                       ? 'bg-cyber-green/20 border-cyber-green text-cyber-green font-bold shadow-[0_0_10px_rgba(204,255,0,0.2)]'
                       : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'
@@ -144,10 +239,10 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
                   type="number"
                   step="any"
                   min="0"
+                  placeholder="0.0"
                   value={amountHKD}
                   onChange={(e) => setAmountHKD(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 font-mono text-white focus:outline-none focus:border-cyber-green text-sm"
-                  required
                 />
               </div>
             </div>
@@ -275,12 +370,13 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
           </div>
 
           {/* Action Buttons */}
-          <div className="pt-2 flex gap-3">
+          <div className="pt-2 pb-1 flex gap-3">
             <button
               type="button"
-              onClick={handleDelete}
+              onClick={() => setShowDeleteConfirm(true)}
               disabled={isSubmitting}
-              className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 transition-colors flex items-center justify-center cursor-pointer"
+              className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
+              title="刪除此記錄"
             >
               <Trash2 size={18} />
             </button>
@@ -296,6 +392,17 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
           </div>
         </form>
       </motion.div>
+
+      <ConfirmationModal
+        isOpen={showDeleteConfirm}
+        title="刪除記錄"
+        message="此操作無法撤銷，確定要永久刪除此筆記錄嗎？"
+        variant="danger"
+        confirmText="永久刪除"
+        isLoading={isSubmitting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </div>
   );
 };

@@ -69,7 +69,6 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
   const [kwhAdded, setKwhAdded] = useState<string>(initialData?.kwhAdded !== undefined ? String(initialData.kwhAdded) : '');
   const [location, setLocation] = useState<string>(initialData?.location || '');
   const [recordDate, setRecordDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
-  const [recordTime, setRecordTime] = useState<string>(format(new Date(), 'HH:mm'));
   const [notes, setNotes] = useState<string>(initialData?.notes || '');
 
   // Driving specific data fields (DRIVING DATA)
@@ -254,10 +253,17 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
     setSaveStatus({ type: null, message: '' });
 
     try {
-      // Build date-time timestamp
+      // Build date-time timestamp (selected date + current time-of-day for accurate intra-day sorting)
       const [year, month, day] = recordDate.split('-').map(Number);
-      const [hours, minutes] = recordTime.split(':').map(Number);
-      const fullDate = new Date(year, month - 1, day, hours || 0, minutes || 0, 0);
+      const now = new Date();
+      const fullDate = new Date(
+        year,
+        month - 1,
+        day,
+        now.getHours(),
+        now.getMinutes(),
+        now.getSeconds()
+      );
       const recordTimestamp = Timestamp.fromDate(fullDate);
 
       const parsedAmount = amountHKD ? parseFloat(Number(amountHKD).toFixed(2)) : 0;
@@ -269,6 +275,9 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
       if (selectedType === 'driving') {
         parsedOdo = odoKM !== '' ? Number(odoKM) : Number(previousODO || 0);
         parsedSoc = currentSOC !== '' ? Number(currentSOC) : Number(previousSOC || 100);
+      } else if (selectedType === 'charging') {
+        parsedOdo = odometer !== '' ? Number(odometer) : Number(vehicle?.lastOdometer || 0);
+        parsedSoc = endSoc !== '' ? Number(endSoc) : 100;
       } else {
         parsedOdo = odometer !== '' ? Number(odometer) : Number(vehicle?.lastOdometer || 0);
         parsedSoc = Number(battery) || 100;
@@ -386,8 +395,94 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
     }
   };
 
+  const renderSocSlider = ({
+    label,
+    value,
+    onChange,
+    requiredMark = false,
+    highlighted = false
+  }: {
+    label: string;
+    value: number;
+    onChange: (nextVal: number) => void;
+    requiredMark?: boolean;
+    highlighted?: boolean;
+  }) => {
+    const safeVal = Math.min(100, Math.max(0, isNaN(value) ? 0 : Math.round(value)));
+    return (
+      <div
+        className={`p-3.5 rounded-2xl bg-white/[0.03] border transition-all mb-4 ${
+          highlighted
+            ? 'border-cyber-green ring-2 ring-cyber-green shadow-[0_0_20px_rgba(204,255,0,0.4)] animate-pulse'
+            : 'border-white/10'
+        }`}
+      >
+        <div className="flex justify-between items-center mb-2">
+          <label className="text-[13px] font-bold font-mono text-[#d4ff00] flex items-center gap-1.5">
+            <span>{label}</span>
+            {requiredMark && <span className="text-[11px] font-bold text-[#d4ff00]">*必填</span>}
+          </label>
+          <span className="text-[22px] font-bold font-mono text-[#d4ff00] leading-none">
+            {safeVal}%
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => onChange(Math.max(0, safeVal - 1))}
+            className="w-9 h-9 rounded-lg bg-[#1e1e1e] hover:bg-[#2a2a2a] active:scale-95 text-white border border-[#333] text-lg font-mono flex items-center justify-center shrink-0 cursor-pointer transition-all"
+            aria-label="減少 1%"
+          >
+            −
+          </button>
+
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={safeVal}
+            onChange={(e) => onChange(Number(e.target.value))}
+            className="flex-1 h-2 rounded-lg accent-[#d4ff00] cursor-pointer"
+          />
+
+          <button
+            type="button"
+            onClick={() => onChange(Math.min(100, safeVal + 1))}
+            className="w-9 h-9 rounded-lg bg-[#1e1e1e] hover:bg-[#2a2a2a] active:scale-95 text-white border border-[#333] text-lg font-mono flex items-center justify-center shrink-0 cursor-pointer transition-all"
+            aria-label="增加 1%"
+          >
+            +
+          </button>
+        </div>
+
+        <div className="flex justify-between text-[11px] font-mono text-[#666] mt-1.5 px-12">
+          {[
+            { val: 0, text: '0%' },
+            { val: 25, text: '25%' },
+            { val: 50, text: '50%' },
+            { val: 80, text: '80% (日常)' },
+            { val: 100, text: '100%' }
+          ].map((mark) => (
+            <button
+              key={mark.val}
+              type="button"
+              onClick={() => onChange(mark.val)}
+              className={`hover:text-[#d4ff00] transition-colors cursor-pointer ${
+                safeVal === mark.val ? 'text-[#d4ff00] font-bold' : ''
+              }`}
+            >
+              {mark.text}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="max-w-xl mx-auto space-y-6">
+    <div className="max-w-xl mx-auto space-y-6 pb-[calc(95px+env(safe-area-inset-bottom,20px))]">
       {/* 隱藏的原生相機/檔案選擇器 */}
       <input 
         ref={fileInputRef}
@@ -694,38 +789,14 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
               </div>
             </div>
 
-            {/* 當前剩餘電量 (SOC %) - 必填 */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center">
-                <label className="text-[11px] font-mono uppercase text-white/90 font-bold flex items-center gap-1.5">
-                  <Battery size={14} className="text-cyber-green" />
-                  當前剩餘電量 (SOC %) <span className="text-cyber-green">*必填</span>
-                </label>
-                <span className="text-[10px] font-mono text-white/40">
-                  儀表即時電量 (0 - 100%)
-                </span>
-              </div>
-              <div className="relative">
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="any"
-                  required
-                  placeholder="例如: 76"
-                  value={currentSOC}
-                  onChange={(e) => setCurrentSOC(e.target.value)}
-                  className={`w-full bg-white/5 border rounded-xl px-4 py-3 font-mono text-white text-lg font-bold focus:outline-none transition-all ${
-                    highlightedFields.soc 
-                      ? 'border-cyber-green ring-2 ring-cyber-green shadow-[0_0_20px_rgba(204,255,0,0.4)] animate-pulse' 
-                      : 'border-white/15 focus:border-cyber-green'
-                  }`}
-                />
-                <span className="absolute right-4 top-1/2 -translate-y-1/2 font-mono text-xs text-cyber-green font-bold">
-                  %
-                </span>
-              </div>
-            </div>
+            {/* 當前剩餘電量 (SOC %) - 互動式滑桿 */}
+            {renderSocSlider({
+              label: '🔋 當前剩餘電量 (SOC %)',
+              value: Number(currentSOC || 0),
+              onChange: (val) => setCurrentSOC(String(val)),
+              requiredMark: true,
+              highlighted: !!highlightedFields.soc
+            })}
 
             {/* 平均能耗 (kWh/100km) - 選填 */}
             <div className="space-y-1.5">
@@ -793,66 +864,36 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
               />
             </div>
 
-            {/* Start SOC to End SOC */}
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div className="space-y-1">
-                <label className="text-[10px] font-mono uppercase text-white/50">充電前電量 (%)</label>
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  max="100"
-                  value={startSoc}
-                  onChange={(e) => setStartSoc(e.target.value)}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 font-mono text-white text-sm focus:outline-none focus:border-cyber-green"
-                />
-              </div>
+            {/* Start SOC to End SOC (互動式滑桿) */}
+            <div className="pt-1 space-y-2">
+              {renderSocSlider({
+                label: '🔋 充電前電量 (START SOC %)',
+                value: Number(startSoc || 0),
+                onChange: (val) => setStartSoc(val)
+              })}
 
-              <div className="space-y-1">
-                <label className="text-[10px] font-mono uppercase text-cyber-green font-bold">充電後電量 (%)</label>
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  max="100"
-                  value={endSoc}
-                  onChange={(e) => setEndSoc(e.target.value)}
-                  className={`w-full bg-white/5 border rounded-xl px-3 py-2 font-mono text-white text-sm focus:outline-none transition-all ${
-                    highlightedFields.soc 
-                      ? 'border-cyber-green ring-2 ring-cyber-green shadow-[0_0_20px_rgba(204,255,0,0.4)] animate-pulse' 
-                      : 'border-white/10 focus:border-cyber-green'
-                  }`}
-                />
-              </div>
+              {renderSocSlider({
+                label: '⚡ 充電後電量 (END SOC %)',
+                value: Number(endSoc || 0),
+                onChange: (val) => setEndSoc(val),
+                highlighted: !!highlightedFields.soc
+              })}
             </div>
           </div>
         )}
 
-        {/* 4. 日期與時間選擇器 */}
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label className="text-[10px] font-mono uppercase text-cyber-green tracking-widest block font-bold">
-              記錄日期 / DATE
-            </label>
-            <input
-              type="date"
-              value={recordDate}
-              onChange={(e) => setRecordDate(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 font-mono text-white text-xs focus:outline-none focus:border-cyber-green cursor-pointer"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-[10px] font-mono uppercase text-cyber-green tracking-widest block font-bold">
-              時間 / TIME
-            </label>
-            <input
-              type="time"
-              value={recordTime}
-              onChange={(e) => setRecordTime(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 font-mono text-white text-xs focus:outline-none focus:border-cyber-green cursor-pointer"
-            />
-          </div>
+        {/* 4. 記錄日期選擇器（全寬單列，時間由系統當下自動補齊） */}
+        <div className="space-y-1.5">
+          <label className="text-[10px] font-mono uppercase text-cyber-green tracking-widest block font-bold">
+            記錄日期 / DATE
+          </label>
+          <input
+            type="date"
+            value={recordDate}
+            onChange={(e) => setRecordDate(e.target.value)}
+            required
+            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 font-mono text-white text-sm focus:outline-none focus:border-cyber-green cursor-pointer"
+          />
         </div>
 
         {/* 5. 地點 / 路線 / 充電商名稱 */}
