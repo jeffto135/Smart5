@@ -35,6 +35,7 @@ import { LogEntry, RecordItem } from './types';
 import { Timestamp } from 'firebase/firestore';
 import { format } from 'date-fns';
 import { useScreenLayout } from './hooks/useScreenLayout';
+import { syncLatestVehicleState } from './utils/syncVehicleState';
 
 const getWeatherTip = (warnings: any[]) => {
   const names = warnings.map(w => typeof w === 'string' ? w : w.name).join('');
@@ -260,13 +261,24 @@ export default function App() {
         await evStore.updateLog(nextLog.id, { distance: nextDistance, batteryDiff: nextBatteryDiff });
       }
 
-      // If this was the absolute latest log, update the vehicle's last recorded state
-      if (logIndex === 0 && evStore.vehicle) {
-        await evStore.updateVehicle(evStore.vehicle.id, {
-          lastOdometer: newData.odometer ?? currentLog.odometer,
-          lastBatteryPercent: newData.batteryPercent ?? currentLog.batteryPercent,
-        });
-      }
+      // Compute updated logs list and sync latest ODO & SOC across userProfile and vehicle
+      const updatedLogs = evStore.logs.map(l =>
+        l.id === logId
+          ? {
+              ...l,
+              ...newData,
+              odo: newData.odometer ?? newData.odo ?? l.odo,
+              odometer: newData.odometer ?? newData.odo ?? l.odometer,
+              soc: newData.batteryPercent ?? newData.soc ?? l.soc,
+              batteryPercent: newData.batteryPercent ?? newData.soc ?? l.batteryPercent
+            }
+          : l
+      );
+      await syncLatestVehicleState(evStore.records, evStore.updateUserProfile, {
+        logsList: updatedLogs,
+        vehicleId: evStore.vehicle?.id,
+        updateVehicle: evStore.updateVehicle
+      });
     } catch (error) {
       console.error('Update consistent log error:', error);
       throw error;
@@ -299,13 +311,13 @@ export default function App() {
         await evStore.updateLog(nextLog.id, { distance: 0, batteryDiff: 0 });
       }
 
-      // If we deleted the latest log, update vehicle state to the previous one
-      if (logIndex === 0 && evStore.vehicle) {
-        await evStore.updateVehicle(evStore.vehicle.id, {
-          lastOdometer: prevLog?.odometer || 0,
-          lastBatteryPercent: prevLog?.batteryPercent || 100,
-        });
-      }
+      // Compute remaining logs and sync latest ODO & SOC across userProfile and vehicle
+      const remainingLogs = evStore.logs.filter((l) => l.id !== logId);
+      await syncLatestVehicleState(evStore.records, evStore.updateUserProfile, {
+        logsList: remainingLogs,
+        vehicleId: evStore.vehicle?.id,
+        updateVehicle: evStore.updateVehicle
+      });
     } catch (error) {
       console.error('Delete log error:', error);
       throw error;

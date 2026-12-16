@@ -122,15 +122,16 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
         recordDate: finalDate as any
       };
 
-      if (type === 'driving') {
+      if (type === 'driving' || type === 'charging') {
         if (odoKM !== '' && !isNaN(Number(odoKM))) {
           updateData.odoKM = Number(odoKM);
           updateData.odometer = Number(odoKM);
         }
         if (currentSOC !== '' && !isNaN(Number(currentSOC))) {
           updateData.currentSOC = Number(currentSOC);
+          updateData.endSoc = Number(currentSOC);
         }
-        if (consumption !== '' && !isNaN(Number(consumption))) {
+        if (type === 'driving' && consumption !== '' && !isNaN(Number(consumption))) {
           updateData.consumption = Number(consumption);
         }
       }
@@ -297,11 +298,11 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
             </div>
           )}
 
-          {/* If driving, show ODO, SOC, and Consumption fields */}
-          {type === 'driving' && (
+          {/* If driving or charging, show ODO, SOC, and optional Consumption fields */}
+          {(type === 'driving' || type === 'charging') && (
             <div className="p-3.5 rounded-xl bg-white/[0.02] border border-cyber-green/30 space-y-3">
               <span className="text-[10px] font-mono uppercase text-cyber-green font-bold block">
-                🚗 日常行車數據 (DRIVING DATA)
+                {type === 'charging' ? '⚡ 充電車況數據 (CHARGING STATE)' : '🚗 日常行車數據 (DRIVING DATA)'}
               </span>
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
@@ -317,7 +318,9 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono uppercase text-white/70">電量 (SOC %)</label>
+                  <label className="text-[10px] font-mono uppercase text-white/70">
+                    {type === 'charging' ? '充後電量 (SOC %)' : '電量 (SOC %)'}
+                  </label>
                   <input
                     type="number"
                     step="any"
@@ -325,23 +328,25 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
                     max="100"
                     value={currentSOC}
                     onChange={(e) => setCurrentSOC(e.target.value)}
-                    placeholder="例: 76"
+                    placeholder={type === 'charging' ? '例: 90' : '例: 76'}
                     className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 font-mono text-white focus:outline-none focus:border-cyber-green text-sm"
                   />
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-[10px] font-mono uppercase text-white/70">平均能耗 (kWh/100km，選填)</label>
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={consumption}
-                  onChange={(e) => setConsumption(e.target.value)}
-                  placeholder="例: 18.5"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 font-mono text-white focus:outline-none focus:border-cyber-green text-sm"
-                />
-              </div>
+              {type === 'driving' && (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-mono uppercase text-white/70">平均能耗 (kWh/100km，選填)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={consumption}
+                    onChange={(e) => setConsumption(e.target.value)}
+                    placeholder="例: 18.5"
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 font-mono text-white focus:outline-none focus:border-cyber-green text-sm"
+                  />
+                </div>
+              )}
             </div>
           )}
 

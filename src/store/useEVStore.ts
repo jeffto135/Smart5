@@ -18,7 +18,8 @@ import {
   arrayUnion,
   getDocsFromCache,
   runTransaction,
-  collectionGroup
+  collectionGroup,
+  deleteField
 } from 'firebase/firestore';
 import { deleteUser, reauthenticateWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { db, auth } from '../lib/firebase';
@@ -28,6 +29,7 @@ import { OperationType, handleFirestoreError } from '../lib/utils';
 import { createAuditLog } from '../utils/logger';
 import { getPickupPin } from '../utils/pin';
 import { saveOfflineRecord } from '../utils/offlineQueue';
+import { syncLatestVehicleState } from '../utils/syncVehicleState';
 
 export function useEVStore() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
@@ -592,6 +594,30 @@ export function useEVStore() {
     return () => unsubscribe();
   }, [auth.currentUser?.uid]);
 
+  const findMirroredLogsForRecord = (targetRecord: RecordItem | undefined): LogEntry[] => {
+    if (!targetRecord) return [];
+    const recTimeMs = targetRecord.recordDate?.toMillis
+      ? targetRecord.recordDate.toMillis()
+      : new Date(targetRecord.recordDate as any).getTime();
+    const recOdo = Number(targetRecord.odoKM ?? targetRecord.odometer ?? 0);
+    return logs.filter(l => {
+      if (targetRecord.vehicleId && l.vehicleId && l.vehicleId !== targetRecord.vehicleId) return false;
+      const logTimeMs = l.timestamp?.toMillis
+        ? l.timestamp.toMillis()
+        : new Date(l.timestamp as any).getTime();
+      if (!isNaN(recTimeMs) && !isNaN(logTimeMs) && Math.abs(logTimeMs - recTimeMs) <= 2000) {
+        return true;
+      }
+      const logDateStr = l.date || (!isNaN(logTimeMs) ? format(new Date(logTimeMs), 'yyyy-MM-dd') : '');
+      const recDateStr = !isNaN(recTimeMs) ? format(new Date(recTimeMs), 'yyyy-MM-dd') : '';
+      const logOdo = Number(l.odo ?? l.odometer ?? 0);
+      if (recDateStr && logDateStr === recDateStr && recOdo > 0 && logOdo === recOdo) {
+        return true;
+      }
+      return false;
+    });
+  };
+
   const addRecord = async (data: {
     type: RecordType;
     amountHKD: number;
@@ -623,13 +649,21 @@ export function useEVStore() {
         recordDate: data.recordDate || new Date()
       });
 
-      if (data.type === 'driving') {
-        const odoVal = Number(data.odoKM ?? data.odometer ?? vehicle?.lastOdometer ?? 0);
-        const socVal = Number(data.currentSOC ?? data.batteryPercent ?? 100);
-        setUserProfile(prev => prev ? ({ ...prev, currentODO: odoVal, baseSOC: socVal }) : null);
-        if (vehicle?.id) {
-          setVehicles(prev => prev.map(v => v.id === vehicle.id ? { ...v, lastOdometer: odoVal, lastBatteryPercent: socVal } : v));
-        }
+      if (data.type === 'driving' || data.type === 'charging') {
+        const offlinePreview = {
+          id: offlineRecord.id,
+          ...data,
+          recordDate: data.recordDate || new Date(),
+          odoKM: data.odoKM ?? data.odometer,
+          currentSOC: data.currentSOC ?? data.endSoc ?? data.batteryPercent
+        };
+        await syncLatestVehicleState([offlinePreview, ...records], updateUserProfile, {
+          logsList: logs,
+          vehicleId: vehicle?.id,
+          updateVehicle: async (vId, vData) => {
+            setVehicles(prev => prev.map(v => v.id === vId ? { ...v, ...vData } : v));
+          }
+        });
       }
       return offlineRecord.id;
     }
@@ -672,6 +706,13 @@ export function useEVStore() {
         docData.batteryPercent = Number(data.currentSOC);
         docData.endSoc = Number(data.currentSOC);
       }
+      if (data.endSoc !== undefined && data.endSoc !== null && !isNaN(Number(data.endSoc))) {
+        docData.endSoc = Number(data.endSoc);
+        if (data.type === 'charging' && docData.currentSOC === undefined) {
+          docData.currentSOC = Number(data.endSoc);
+          docData.batteryPercent = Number(data.endSoc);
+        }
+      }
       if (data.consumption !== undefined && data.consumption !== null && !isNaN(Number(data.consumption))) {
         docData.consumption = Number(data.consumption);
       }
@@ -693,50 +734,12 @@ export function useEVStore() {
 
       const docRef = await addDoc(collection(db, 'records'), docData);
 
-      // Handle driving type submission
+      // Handle driving / charging mirror log creation
       if (data.type === 'driving') {
-        const uid = auth.currentUser.uid;
         const odoVal = Number(data.odoKM ?? data.odometer ?? vehicle?.lastOdometer ?? 0);
         const socVal = Number(data.currentSOC ?? data.batteryPercent ?? 100);
 
-        // 1. 同步更新用戶主檔案 users/${uid} 的 currentODO 與 baseSOC
-        try {
-          await setDoc(doc(db, 'users', uid), {
-            currentODO: odoVal,
-            baseSOC: socVal,
-            updatedAt: serverTimestamp()
-          }, { merge: true });
-        } catch (uErr) {
-          console.warn("Notice: could not update users collection directly:", uErr);
-        }
-
-        // 2. 同步更新 userProfiles/${uid} 的 currentODO 與 baseSOC
-        try {
-          await updateDoc(doc(db, 'userProfiles', uid), {
-            currentODO: odoVal,
-            baseSOC: socVal,
-            updatedAt: serverTimestamp()
-          });
-        } catch (pErr) {
-          console.warn("Notice: could not update userProfiles doc:", pErr);
-        }
-
-        // 3. 更新車輛資料
-        if (vehicle?.id) {
-          try {
-            await updateVehicle(vehicle.id, {
-              lastOdometer: odoVal,
-              lastBatteryPercent: socVal
-            });
-          } catch (vErr) {
-            console.warn("Notice: could not update vehicle state:", vErr);
-          }
-        }
-
-        // 4. 即時更新記憶體內 userProfile 狀態，確保首頁真實續航估算引擎即刻重新計算
-        setUserProfile(prev => prev ? ({ ...prev, currentODO: odoVal, baseSOC: socVal }) : null);
-
-        // 5. 寫入 vehicleLogs 以便里程趨勢折線圖與行駛日誌即時獲取最新行駛節點
+        // 寫入 vehicleLogs 以便里程趨勢折線圖與行駛日誌即時獲取最新行駛節點
         try {
           await addLog({
             odometer: odoVal,
@@ -760,7 +763,7 @@ export function useEVStore() {
           const currentOdo = (data.odometer !== undefined && data.odometer !== null && !isNaN(Number(data.odometer))) 
             ? Number(data.odometer) 
             : Number(vehicle.lastOdometer || 0);
-          const endBattery = Number(data.endSoc ?? data.batteryPercent ?? 100);
+          const endBattery = Number(data.endSoc ?? data.currentSOC ?? data.batteryPercent ?? 100);
           const startBattery = Number(data.startSoc ?? vehicle.lastBatteryPercent ?? 50);
 
           await addLog({
@@ -778,11 +781,21 @@ export function useEVStore() {
         } catch (logErr) {
           console.warn("Optional charging log sync notice:", logErr);
         }
-      } else if (data.odometer && Number(data.odometer) > 0 && vehicle) {
-        if (Number(data.odometer) > Number(vehicle.lastOdometer || 0)) {
-          await updateVehicle(vehicle.id, { lastOdometer: Number(data.odometer) });
-        }
       }
+
+      // 統一重算最新一筆有效總里程 (ODO) 與電量 (SOC %) 並同步寫回用戶檔案及車輛狀態
+      const newRecordPreview: RecordItem = {
+        ...docData,
+        id: docRef.id,
+        recordDate: recordTimestamp
+      };
+      const updatedRecordsList = [newRecordPreview, ...records];
+      setRecords(updatedRecordsList);
+      await syncLatestVehicleState(updatedRecordsList, updateUserProfile, {
+        logsList: logs,
+        vehicleId: vehicle?.id,
+        updateVehicle
+      });
 
       if ('vibrate' in navigator) navigator.vibrate(50);
       return docRef.id;
@@ -793,6 +806,9 @@ export function useEVStore() {
 
   const updateRecord = async (recordId: string, data: Partial<RecordItem>) => {
     try {
+      const targetRecord = records.find(r => r.id === recordId);
+      const mirroredLogs = findMirroredLogsForRecord(targetRecord);
+
       const updateData: any = { ...data };
       if (data.recordDate && !(data.recordDate instanceof Timestamp)) {
         const d = new Date(data.recordDate as any);
@@ -800,20 +816,131 @@ export function useEVStore() {
       }
       if (data.amountHKD !== undefined) updateData.amountHKD = Number(data.amountHKD);
       if (data.kwhAdded !== undefined) updateData.kwhAdded = Number(data.kwhAdded);
-      if (data.odometer !== undefined) updateData.odometer = Number(data.odometer);
+      if (data.odometer !== undefined && data.odometer !== null && !isNaN(Number(data.odometer))) {
+        updateData.odometer = Number(data.odometer);
+      }
+      if (data.odoKM !== undefined && data.odoKM !== null && !isNaN(Number(data.odoKM))) {
+        updateData.odoKM = Number(data.odoKM);
+        updateData.odometer = Number(data.odoKM);
+      }
+      if (data.currentSOC !== undefined && data.currentSOC !== null && !isNaN(Number(data.currentSOC))) {
+        updateData.currentSOC = Number(data.currentSOC);
+        updateData.endSoc = Number(data.currentSOC);
+      }
+      if (data.endSoc !== undefined && data.endSoc !== null && !isNaN(Number(data.endSoc))) {
+        updateData.endSoc = Number(data.endSoc);
+        if (updateData.currentSOC === undefined) {
+          updateData.currentSOC = Number(data.endSoc);
+        }
+      }
+      const nextType = updateData.type ?? targetRecord?.type;
+      const isTelemetryType = !nextType || nextType === 'driving' || nextType === 'charging';
+      if (!isTelemetryType) {
+        updateData.odoKM = deleteField();
+        updateData.odometer = deleteField();
+        updateData.currentSOC = deleteField();
+        updateData.endSoc = deleteField();
+        updateData.batteryPercent = deleteField();
+      }
       updateData.updatedAt = serverTimestamp();
 
       await updateDoc(doc(db, 'records', recordId), updateData);
+
+      let nextLogsList = logs;
+      if (mirroredLogs.length > 0) {
+        if (nextType && nextType !== 'driving' && nextType !== 'charging') {
+          await Promise.all(mirroredLogs.map(m => deleteDoc(doc(db, 'vehicleLogs', m.id))));
+          nextLogsList = logs.filter(l => !mirroredLogs.some(m => m.id === l.id));
+          setLogs(nextLogsList);
+        } else {
+          const primaryLog = mirroredLogs.find(m => m.isChargeNode === 'end') || mirroredLogs[0];
+          const resolvedTs = updateData.recordDate instanceof Timestamp
+            ? updateData.recordDate
+            : (targetRecord?.recordDate instanceof Timestamp ? targetRecord.recordDate : Timestamp.now());
+          const resolvedOdo = Number(updateData.odoKM ?? updateData.odometer ?? primaryLog.odo ?? primaryLog.odometer ?? 0);
+          const resolvedSoc = Number(updateData.endSoc ?? updateData.currentSOC ?? primaryLog.soc ?? primaryLog.batteryPercent ?? 100);
+          const isCharge = nextType === 'charging';
+
+          const logPatch: any = {
+            timestamp: resolvedTs,
+            date: format(resolvedTs.toDate(), 'yyyy-MM-dd'),
+            cost: Number(updateData.amountHKD ?? targetRecord?.amountHKD ?? primaryLog.cost ?? 0),
+            location: updateData.location ?? targetRecord?.location ?? primaryLog.location ?? '',
+            isCharging: isCharge,
+            type: isCharge ? 'charge' : 'drive',
+            odo: resolvedOdo,
+            odometer: resolvedOdo,
+            soc: resolvedSoc,
+            batteryPercent: resolvedSoc,
+            updatedAt: serverTimestamp()
+          };
+          await updateDoc(doc(db, 'vehicleLogs', primaryLog.id), logPatch);
+          nextLogsList = logs.map(l => l.id === primaryLog.id ? { ...l, ...logPatch } : l);
+          setLogs(nextLogsList);
+        }
+
+        if (auth.currentUser && vehicle) {
+          await runPipeline(auth.currentUser.uid, vehicle.id, vehicle.plate);
+        }
+      }
+
+      const updatedRecords = records.map(r => {
+        if (r.id !== recordId) return r;
+        const merged: any = {
+          ...r,
+          ...updateData,
+          recordDate: updateData.recordDate || r.recordDate
+        };
+        if (!isTelemetryType) {
+          delete merged.odoKM;
+          delete merged.odometer;
+          delete merged.currentSOC;
+          delete merged.endSoc;
+          delete merged.batteryPercent;
+        }
+        return merged;
+      });
+      setRecords(updatedRecords);
+
+      await syncLatestVehicleState(updatedRecords, updateUserProfile, {
+        logsList: nextLogsList,
+        vehicleId: vehicle?.id,
+        updateVehicle
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, 'records');
+      throw error;
     }
   };
 
   const deleteRecord = async (recordId: string) => {
     try {
+      const targetRecord = records.find(r => r.id === recordId);
+      const mirroredLogs = findMirroredLogsForRecord(targetRecord);
+
       await deleteDoc(doc(db, 'records', recordId));
+
+      let remainingLogs = logs;
+      if (mirroredLogs.length > 0) {
+        await Promise.all(mirroredLogs.map(m => deleteDoc(doc(db, 'vehicleLogs', m.id))));
+        remainingLogs = logs.filter(l => !mirroredLogs.some(m => m.id === l.id));
+        setLogs(remainingLogs);
+        if (auth.currentUser && vehicle) {
+          await runPipeline(auth.currentUser.uid, vehicle.id, vehicle.plate);
+        }
+      }
+
+      const remainingRecords = records.filter(r => r.id !== recordId);
+      setRecords(remainingRecords);
+
+      await syncLatestVehicleState(remainingRecords, updateUserProfile, {
+        logsList: remainingLogs,
+        vehicleId: vehicle?.id,
+        updateVehicle
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, 'records');
+      throw error;
     }
   };
 
@@ -840,6 +967,7 @@ export function useEVStore() {
 
   const updateVehicle = async (vehicleId: string, data: Partial<Vehicle>) => {
     try {
+      setVehicles(prev => prev.map(v => v.id === vehicleId ? { ...v, ...data } : v));
       await updateDoc(doc(db, 'vehicles', vehicleId), data);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, 'vehicles');
@@ -1140,13 +1268,31 @@ export function useEVStore() {
     }
   };
 
-  const updateUserProfile = async (data: Partial<UserProfile>) => {
+  const updateUserProfile = async (data: Partial<UserProfile> & { currentSOC?: number; lastUpdated?: string }) => {
     if (!auth.currentUser) return;
     try {
-      const profileDoc = doc(db, 'userProfiles', auth.currentUser.uid);
-      
+      const uid = auth.currentUser.uid;
+      const profileDoc = doc(db, 'userProfiles', uid);
+
+      // Extract vehicle state aliases safely without violating userProfiles Firestore rules
+      const { currentSOC, lastUpdated, ...profileFields } = data as any;
+      const resolvedOdo = profileFields.currentODO !== undefined ? Number(profileFields.currentODO) : undefined;
+      const resolvedBaseSoc =
+        profileFields.baseSOC !== undefined
+          ? Number(profileFields.baseSOC)
+          : (currentSOC !== undefined ? Number(currentSOC) : undefined);
+
+      if (resolvedOdo !== undefined) profileFields.currentODO = resolvedOdo;
+      if (resolvedBaseSoc !== undefined) profileFields.baseSOC = resolvedBaseSoc;
+
+      // Optimistically update in-memory React state immediately
+      setUserProfile(prev => prev ? ({
+        ...prev,
+        ...profileFields
+      }) : null);
+
       const updateData: any = {
-        ...data,
+        ...profileFields,
         updatedAt: serverTimestamp(),
       };
 
@@ -1171,6 +1317,20 @@ export function useEVStore() {
       }
 
       await setDoc(profileDoc, updateData, { merge: true });
+
+      // Mirror vehicle state fields to users/{uid} when ODO/SOC updated
+      if (resolvedOdo !== undefined || resolvedBaseSoc !== undefined) {
+        try {
+          await setDoc(doc(db, 'users', uid), {
+            ...(resolvedOdo !== undefined ? { currentODO: resolvedOdo } : {}),
+            ...(resolvedBaseSoc !== undefined ? { baseSOC: resolvedBaseSoc, currentSOC: resolvedBaseSoc } : {}),
+            lastUpdated: lastUpdated || new Date().toISOString(),
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+        } catch (uErr) {
+          console.warn("Notice: could not update users collection directly:", uErr);
+        }
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, 'userProfiles');
     }

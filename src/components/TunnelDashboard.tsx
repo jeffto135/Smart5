@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Clock, Navigation, AlertCircle, RefreshCw, Car, ArrowRight, ShieldCheck, ChevronRight, X } from 'lucide-react';
+import { calculateTunnelTolls, getHKDate } from '../utils/tunnelTolls';
+
+export { calculateTunnelTolls };
 
 export interface TunnelRate {
   name: string;
@@ -29,154 +32,26 @@ export function calculateCurrentTunnelToll(now: Date = new Date()): {
   periodNote: string;
   isHoliday: boolean;
 } {
-  // 香港時間 (UTC+8)
-  const hkDateStr = now.toLocaleString("en-US", { timeZone: "Asia/Hong_Kong" });
-  const hkDate = new Date(hkDateStr);
+  const hkDate = getHKDate(now);
+  const { whc, cht, ehc, period } = calculateTunnelTolls(hkDate);
+  const isHoliday = hkDate.getDay() === 0;
 
-  const dayOfWeek = hkDate.getDay(); // 0: Sun, 1-6: Mon-Sat
-  const isSunday = dayOfWeek === 0;
-  
-  const hours = hkDate.getHours();
-  const minutes = hkDate.getMinutes();
-  const timeInMinutes = hours * 60 + minutes;
-
-  // 1. 星期日及公眾假期收費
-  if (isSunday) {
-    let whc = 20;
-    let cht = 20;
-    let ehc = 20;
-    let periodType = '非繁忙時段';
-    let periodNote = '全日非繁忙時段 (三隧一律 $20)';
-
-    // 00:00 - 10:11 -> $20
-    if (timeInMinutes < 611) {
-      whc = cht = ehc = 20;
-      periodType = '非繁忙時段';
-      periodNote = '深夜/早間非繁忙 (三隧一律 $20)';
-    }
-    // 10:11 - 10:15 -> 遞增至 $25 (每 2 分鐘 +$2)
-    else if (timeInMinutes < 615) {
-      const step = Math.floor((timeInMinutes - 611) / 2);
-      const toll = 20 + (step + 1) * 2;
-      whc = cht = ehc = Math.min(25, toll);
-      periodType = '過渡時段 (遞增中)';
-      periodNote = '收費過渡至一般時段';
-    }
-    // 10:15 - 19:15 -> $25
-    else if (timeInMinutes < 1155) {
-      whc = cht = ehc = 25;
-      periodType = '假日一般時段';
-      periodNote = '日間一般時段 (三隧一律 $25)';
-    }
-    // 19:15 - 19:19 -> 遞減至 $20 (每 2 分鐘 -$2)
-    else if (timeInMinutes < 1159) {
-      const step = Math.floor((timeInMinutes - 1155) / 2);
-      const toll = 25 - (step + 1) * 2;
-      whc = cht = ehc = Math.max(20, toll);
-      periodType = '過渡時段 (遞減中)';
-      periodNote = '收費過渡至非繁忙時段';
-    }
-    // 19:19 - 23:59 -> $20
-    else {
-      whc = cht = ehc = 20;
-      periodType = '非繁忙時段';
-      periodNote = '夜間非繁忙 (三隧一律 $20)';
-    }
-
-    return {
-      rates: [
-        { name: '西隧', code: 'WHC', chineseName: '西區海底隧道', currentToll: whc, periodLabel: periodType, accentColor: '#38bdf8' },
-        { name: '紅隧', code: 'CHT', chineseName: '紅磡海底隧道', currentToll: cht, periodLabel: periodType, accentColor: '#ff3b30' },
-        { name: '東隧', code: 'EHC', chineseName: '東區海底隧道', currentToll: ehc, periodLabel: periodType, accentColor: '#d4ff00' },
-      ],
-      periodType,
-      periodNote,
-      isHoliday: true
-    };
-  }
-
-  // 2. 星期一至六 (平日)
-  let whc = 20;
-  let cht = 20;
-  let ehc = 20;
-  let periodType = '非繁忙時段';
-  let periodNote = '三隧一律 $20';
-
-  // 00:00 - 07:30 (450m) -> $20
-  if (timeInMinutes < 450) {
-    whc = cht = ehc = 20;
-    periodType = '早晨非繁忙';
-    periodNote = '三隧一律 $20';
-  }
-  // 07:30 - 07:48 (450m - 468m) -> 遞增至繁忙時段 (西隧每2分+$4.4 -> $60, 紅東每2分+$2.2 -> $40)
-  else if (timeInMinutes < 468) {
-    const step = Math.floor((timeInMinutes - 450) / 2);
-    whc = Math.min(60, 20 + (step + 1) * 4);
-    cht = ehc = Math.min(40, 20 + (step + 1) * 2);
-    periodType = '早晨過渡 (遞增中)';
-    periodNote = '即將進入繁忙時段';
-  }
-  // 07:48 - 10:15 (468m - 615m) -> 早晨繁忙 (西隧 $60, 紅東 $40)
-  else if (timeInMinutes < 615) {
-    whc = 60;
-    cht = ehc = 40;
-    periodType = '早晨繁忙時段';
-    periodNote = '西隧 $60 │ 紅隧/東隧 $40';
-  }
-  // 10:15 - 10:43 (615m - 643m) -> 遞減至一般時段 (西隧 $36, 紅東 $30)
-  else if (timeInMinutes < 643) {
-    const step = Math.floor((timeInMinutes - 615) / 2);
-    whc = Math.max(36, 60 - (step + 1) * 2);
-    cht = ehc = Math.max(30, 40 - (step + 1) * 1);
-    periodType = '午間過渡 (遞減中)';
-    periodNote = '過渡至一般時段';
-  }
-  // 10:43 - 16:30 (643m - 990m) -> 一般時段 (西隧 $36, 紅東 $30)
-  else if (timeInMinutes < 990) {
-    whc = 36;
-    cht = ehc = 30;
-    periodType = '日間一般時段';
-    periodNote = '西隧 $36 │ 紅隧/東隧 $30';
-  }
-  // 16:30 - 16:58 (990m - 1018m) -> 傍晚過渡遞增 (西隧升至 $60，紅東升至 $40)
-  else if (timeInMinutes < 1018) {
-    const step = Math.floor((timeInMinutes - 990) / 2);
-    whc = Math.min(60, 36 + (step + 1) * 2);
-    cht = ehc = Math.min(40, 30 + (step + 1) * 1);
-    periodType = '傍晚過渡 (遞增中)';
-    periodNote = '即將進入傍晚繁忙時段';
-  }
-  // 16:58 - 19:00 (1018m - 1140m) -> 傍晚繁忙時段 (西隧 $60, 紅東 $40)
-  else if (timeInMinutes < 1140) {
-    whc = 60;
-    cht = ehc = 40;
-    periodType = '傍晚繁忙時段';
-    periodNote = '西隧 $60 │ 紅隧/東隧 $40';
-  }
-  // 19:00 - 19:38 (1140m - 1178m) -> 遞減至非繁忙時段 (降至 $20)
-  else if (timeInMinutes < 1178) {
-    const step = Math.floor((timeInMinutes - 1140) / 2);
-    whc = Math.max(20, 60 - (step + 1) * 2);
-    cht = ehc = Math.max(20, 40 - (step + 1) * 1);
-    periodType = '晚間過渡 (遞減中)';
-    periodNote = '即將進入非繁忙時段';
-  }
-  // 19:38 - 23:59 -> 非繁忙時段 (三隧均為 $20)
-  else {
-    whc = cht = ehc = 20;
-    periodType = '夜間非繁忙';
-    periodNote = '三隧一律 $20';
+  let periodNote = '';
+  if (whc === cht && cht === ehc) {
+    periodNote = `三隧一律 $${whc}`;
+  } else {
+    periodNote = `西隧 $${whc} │ 紅隧 $${cht} │ 東隧 $${ehc}`;
   }
 
   return {
     rates: [
-      { name: '西隧', code: 'WHC', chineseName: '西區海底隧道', currentToll: whc, periodLabel: periodType, accentColor: '#38bdf8' },
-      { name: '紅隧', code: 'CHT', chineseName: '紅磡海底隧道', currentToll: cht, periodLabel: periodType, accentColor: '#ff3b30' },
-      { name: '東隧', code: 'EHC', chineseName: '東區海底隧道', currentToll: ehc, periodLabel: periodType, accentColor: '#d4ff00' },
+      { name: '西隧', code: 'WHC', chineseName: '西區海底隧道', currentToll: whc, periodLabel: period, accentColor: '#38bdf8' },
+      { name: '紅隧', code: 'CHT', chineseName: '紅磡海底隧道', currentToll: cht, periodLabel: period, accentColor: '#ff3b30' },
+      { name: '東隧', code: 'EHC', chineseName: '東區海底隧道', currentToll: ehc, periodLabel: period, accentColor: '#d4ff00' },
     ],
-    periodType,
+    periodType: period,
     periodNote,
-    isHoliday: false
+    isHoliday
   };
 }
 

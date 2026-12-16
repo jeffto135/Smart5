@@ -292,11 +292,6 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
         recordDate: recordTimestamp,
         recordDateStr: fullDate.toISOString(),
         notes: notes.trim(),
-        // Vehicle state fields for real-time synchronization
-        odometer: parsedOdo,
-        batteryPercent: parsedSoc,
-        startSoc: Number(startSoc) || 0,
-        endSoc: selectedType === 'charging' ? (Number(endSoc) || 100) : parsedSoc,
         isCharging: selectedType === 'charging',
         cost: parsedAmount,
         vehicleId: vehicle?.id || '',
@@ -305,8 +300,11 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
 
       // Add specific fields for driving
       if (selectedType === 'driving') {
+        payload.odometer = parsedOdo;
         payload.odoKM = parsedOdo;
         payload.currentSOC = parsedSoc;
+        payload.batteryPercent = parsedSoc;
+        payload.endSoc = parsedSoc;
         payload.startSoc = previousSOC;
         payload.startOdo = previousODO;
 
@@ -328,6 +326,17 @@ export const LogEntryForm: React.FC<LogEntryFormProps> = ({
             payload.calculatedConsumption = kwhPer100Km.toFixed(1);
           }
         }
+      } else if (selectedType === 'charging') {
+        payload.odometer = parsedOdo;
+        if (parsedOdo > 0) {
+          payload.odoKM = parsedOdo;
+        }
+        payload.batteryPercent = parsedSoc;
+        payload.currentSOC = parsedSoc;
+        payload.startSoc = Number(startSoc) || 0;
+        payload.endSoc = Number(endSoc) || 100;
+      } else if ((selectedType === 'maintenance' || trackVehicleStatus) && odometer !== '' && Number(odometer) > 0) {
+        payload.odometer = Number(odometer);
       }
 
       // 📴 離線攔截邏輯：若無網絡連線 (!navigator.onLine)，將數據寫入 localStorage 暫存隊列

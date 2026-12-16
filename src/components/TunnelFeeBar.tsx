@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, ChevronRight, Zap } from 'lucide-react';
 
+import { calculateTunnelTolls, getHKDate } from '../utils/tunnelTolls';
+
+export { calculateTunnelTolls };
+
 interface TunnelFeeBarProps {
   onOpenTunnelDashboard?: () => void;
   className?: string;
@@ -21,16 +25,12 @@ interface TunnelStatus {
 
 // 實時計算香港三隧收費與下個時段倒數 (私家車分時段收費)
 export function getTunnelRealtimeInfo(now: Date = new Date()): TunnelStatus {
-  // 香港時間 (UTC+8)
-  const hkDateStr = now.toLocaleString("en-US", { timeZone: "Asia/Hong_Kong" });
-  const hkDate = new Date(hkDateStr);
+  const hkDate = getHKDate(now);
+  const { whc, cht, ehc, period } = calculateTunnelTolls(hkDate);
 
   const dayOfWeek = hkDate.getDay(); // 0: Sun, 1-6: Mon-Sat
-  const isSunday = dayOfWeek === 0;
-
-  const hours = hkDate.getHours();
-  const minutes = hkDate.getMinutes();
-  const timeInMinutes = hours * 60 + minutes;
+  const isHoliday = dayOfWeek === 0;
+  const mins = hkDate.getHours() * 60 + hkDate.getMinutes();
 
   const formatCountdown = (diffMins: number, targetName: string) => {
     if (diffMins <= 0) return `即將進入${targetName}`;
@@ -40,225 +40,58 @@ export function getTunnelRealtimeInfo(now: Date = new Date()): TunnelStatus {
     return m > 0 ? `距${targetName}尚餘 ${h} 小時 ${m} 分鐘` : `距${targetName}尚餘 ${h} 小時`;
   };
 
-  // 1. 星期日及公眾假期
-  if (isSunday) {
-    if (timeInMinutes < 611) {
-      // 00:00 - 10:11 -> $20
-      return {
-        whc: 20,
-        cht: 20,
-        ehc: 20,
-        periodLabel: '假日非繁忙',
-        isPeak: false,
-        isOffPeak: true,
-        isNormal: false,
-        isTransition: false,
-        countdownText: formatCountdown(611 - timeInMinutes, '日間一般時段($25)'),
-        isHoliday: true
-      };
-    } else if (timeInMinutes < 615) {
-      // 10:11 - 10:15 -> 過渡
-      const step = Math.floor((timeInMinutes - 611) / 2);
-      const toll = Math.min(25, 20 + (step + 1) * 2);
-      return {
-        whc: toll,
-        cht: toll,
-        ehc: toll,
-        periodLabel: '過渡中',
-        isPeak: false,
-        isOffPeak: false,
-        isNormal: false,
-        isTransition: true,
-        countdownText: formatCountdown(615 - timeInMinutes, '一般時段($25)'),
-        isHoliday: true
-      };
-    } else if (timeInMinutes < 1155) {
-      // 10:15 - 19:15 -> $25
-      return {
-        whc: 25,
-        cht: 25,
-        ehc: 25,
-        periodLabel: '假日一般時段',
-        isPeak: false,
-        isOffPeak: false,
-        isNormal: true,
-        isTransition: false,
-        countdownText: formatCountdown(1155 - timeInMinutes, '非繁忙時段減價'),
-        isHoliday: true
-      };
-    } else if (timeInMinutes < 1159) {
-      // 19:15 - 19:19 -> 過渡
-      const step = Math.floor((timeInMinutes - 1155) / 2);
-      const toll = Math.max(20, 25 - (step + 1) * 2);
-      return {
-        whc: toll,
-        cht: toll,
-        ehc: toll,
-        periodLabel: '減價過渡中',
-        isPeak: false,
-        isOffPeak: false,
-        isNormal: false,
-        isTransition: true,
-        countdownText: formatCountdown(1159 - timeInMinutes, '非繁忙時段($20)'),
-        isHoliday: true
-      };
+  const isPeak = period === '早上繁忙時段' || period === '傍晚繁忙時段';
+  const isOffPeak = period === '非繁忙時段';
+  const isNormal = period === '一般時段' || period === '假日一般時段';
+  const isTransition = !isPeak && !isOffPeak && !isNormal;
+
+  let countdownText = '';
+  if (isHoliday) {
+    if (mins < 10 * 60) {
+      countdownText = formatCountdown(10 * 60 - mins, '過渡時段');
+    } else if (mins < 10 * 60 + 15) {
+      countdownText = formatCountdown(10 * 60 + 15 - mins, '假日一般時段($36/$30)');
+    } else if (mins < 19 * 60 + 15) {
+      countdownText = formatCountdown(19 * 60 + 15 - mins, '非繁忙減價過渡');
+    } else if (mins < 19 * 60 + 30) {
+      countdownText = formatCountdown(19 * 60 + 30 - mins, '非繁忙時段($20)');
     } else {
-      // 19:19 - 24:00 -> $20
-      return {
-        whc: 20,
-        cht: 20,
-        ehc: 20,
-        periodLabel: '夜間非繁忙',
-        isPeak: false,
-        isOffPeak: true,
-        isNormal: false,
-        isTransition: false,
-        countdownText: '假日夜間非繁忙 (全線 $20)',
-        isHoliday: true
-      };
+      countdownText = '假日夜間非繁忙 (全線 $20)';
+    }
+  } else {
+    if (mins < 7 * 60 + 30) {
+      countdownText = formatCountdown(7 * 60 + 30 - mins, '早上過渡加價');
+    } else if (mins < 8 * 60 + 8) {
+      countdownText = formatCountdown(8 * 60 + 8 - mins, '早上繁忙時段($60/$40)');
+    } else if (mins < 10 * 60 + 15) {
+      countdownText = formatCountdown(10 * 60 + 15 - mins, '一般時段減價過渡');
+    } else if (mins < 10 * 60 + 43) {
+      countdownText = formatCountdown(10 * 60 + 43 - mins, '一般時段(全線$30)');
+    } else if (mins < 16 * 60 + 30) {
+      countdownText = formatCountdown(16 * 60 + 30 - mins, '傍晚過渡加價');
+    } else if (mins < 16 * 60 + 58) {
+      countdownText = formatCountdown(16 * 60 + 58 - mins, '傍晚繁忙時段($60/$40)');
+    } else if (mins < 19 * 60) {
+      countdownText = formatCountdown(19 * 60 - mins, '晚間減價過渡');
+    } else if (mins < 19 * 60 + 30) {
+      countdownText = formatCountdown(19 * 60 + 30 - mins, '非繁忙時段($20)');
+    } else {
+      countdownText = '夜間非繁忙時段 (全線 $20)';
     }
   }
 
-  // 2. 星期一至六 (平日)
-  if (timeInMinutes < 450) {
-    // 00:00 - 07:30 -> $20
-    return {
-      whc: 20,
-      cht: 20,
-      ehc: 20,
-      periodLabel: '非繁忙時段',
-      isPeak: false,
-      isOffPeak: true,
-      isNormal: false,
-      isTransition: false,
-      countdownText: formatCountdown(450 - timeInMinutes, '早晨繁忙加價'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 468) {
-    // 07:30 - 07:48 -> 早晨過渡
-    const step = Math.floor((timeInMinutes - 450) / 2);
-    const whc = Math.min(60, 20 + (step + 1) * 4);
-    const chtEhc = Math.min(40, 20 + (step + 1) * 2);
-    return {
-      whc,
-      cht: chtEhc,
-      ehc: chtEhc,
-      periodLabel: '早晨加價中',
-      isPeak: false,
-      isOffPeak: false,
-      isNormal: false,
-      isTransition: true,
-      countdownText: formatCountdown(468 - timeInMinutes, '繁忙時段($60/$40)'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 615) {
-    // 07:48 - 10:15 -> 早晨繁忙 ($60 / $40)
-    return {
-      whc: 60,
-      cht: 40,
-      ehc: 40,
-      periodLabel: '早晨繁忙時段',
-      isPeak: true,
-      isOffPeak: false,
-      isNormal: false,
-      isTransition: false,
-      countdownText: formatCountdown(615 - timeInMinutes, '一般時段減價'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 643) {
-    // 10:15 - 10:43 -> 午間過渡減價 ($60->$36, $40->$30)
-    const step = Math.floor((timeInMinutes - 615) / 2);
-    const whc = Math.max(36, 60 - (step + 1) * 2);
-    const chtEhc = Math.max(30, 40 - (step + 1) * 1);
-    return {
-      whc,
-      cht: chtEhc,
-      ehc: chtEhc,
-      periodLabel: '減價過渡中',
-      isPeak: false,
-      isOffPeak: false,
-      isNormal: false,
-      isTransition: true,
-      countdownText: formatCountdown(643 - timeInMinutes, '一般時段($36/$30)'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 990) {
-    // 10:43 - 16:30 -> 日間一般時段 (西隧 $36, 紅東 $30)
-    return {
-      whc: 36,
-      cht: 30,
-      ehc: 30,
-      periodLabel: '一般時段',
-      isPeak: false,
-      isOffPeak: false,
-      isNormal: true,
-      isTransition: false,
-      countdownText: formatCountdown(990 - timeInMinutes, '傍晚繁忙加價'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 1018) {
-    // 16:30 - 16:58 -> 傍晚過渡加價
-    const step = Math.floor((timeInMinutes - 990) / 2);
-    const whc = Math.min(60, 36 + (step + 1) * 2);
-    const chtEhc = Math.min(40, 30 + (step + 1) * 1);
-    return {
-      whc,
-      cht: chtEhc,
-      ehc: chtEhc,
-      periodLabel: '傍晚加價中',
-      isPeak: false,
-      isOffPeak: false,
-      isNormal: false,
-      isTransition: true,
-      countdownText: formatCountdown(1018 - timeInMinutes, '傍晚繁忙時段'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 1140) {
-    // 16:58 - 19:00 -> 傍晚繁忙 ($60 / $40)
-    return {
-      whc: 60,
-      cht: 40,
-      ehc: 40,
-      periodLabel: '傍晚繁忙時段',
-      isPeak: true,
-      isOffPeak: false,
-      isNormal: false,
-      isTransition: false,
-      countdownText: formatCountdown(1140 - timeInMinutes, '非繁忙時段減價'),
-      isHoliday: false
-    };
-  } else if (timeInMinutes < 1178) {
-    // 19:00 - 19:38 -> 晚間過渡減價至 $20
-    const step = Math.floor((timeInMinutes - 1140) / 2);
-    const whc = Math.max(20, 60 - (step + 1) * 2);
-    const chtEhc = Math.max(20, 40 - (step + 1) * 1);
-    return {
-      whc,
-      cht: chtEhc,
-      ehc: chtEhc,
-      periodLabel: '減價過渡中',
-      isPeak: false,
-      isOffPeak: false,
-      isNormal: false,
-      isTransition: true,
-      countdownText: formatCountdown(1178 - timeInMinutes, '非繁忙時段($20)'),
-      isHoliday: false
-    };
-  } else {
-    // 19:38 - 24:00 -> 夜間非繁忙 ($20)
-    return {
-      whc: 20,
-      cht: 20,
-      ehc: 20,
-      periodLabel: '夜間非繁忙',
-      isPeak: false,
-      isOffPeak: true,
-      isNormal: false,
-      isTransition: false,
-      countdownText: '夜間非繁忙時段 (全線 $20)',
-      isHoliday: false
-    };
-  }
+  return {
+    whc,
+    cht,
+    ehc,
+    periodLabel: period,
+    isPeak,
+    isOffPeak,
+    isNormal,
+    isTransition,
+    countdownText,
+    isHoliday
+  };
 }
 
 // 輔助顏色分配：便宜綠、適中藍/黃、昂貴橙紅
