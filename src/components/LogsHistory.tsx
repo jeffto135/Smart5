@@ -121,15 +121,25 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
 
     // 1. Process items from `records` collection
     records.forEach(r => {
-      const dateObj = r.recordDate?.toDate ? r.recordDate.toDate() : new Date(r.recordDate as any);
-      const dateStr = format(dateObj, 'yyyy-MM-dd');
+      const rawDate = r.recordDate ?? r.timestamp ?? r.date ?? r.createdAt;
+      const dateObjRaw = rawDate && typeof (rawDate as any).toDate === 'function'
+        ? (rawDate as any).toDate()
+        : new Date(rawDate as any);
+      const dateObj = isNaN(dateObjRaw.getTime()) ? new Date() : dateObjRaw;
+      const dateStr = r.date || format(dateObj, 'yyyy-MM-dd');
       const timeStr = format(dateObj, 'HH:mm');
       const timestampMillis = dateObj.getTime();
 
+      const resolvedAmount = Number(r.amountHKD ?? r.amount ?? r.cost ?? 0) || 0;
+      const resolvedKwh = Number(r.kwhAdded ?? r.kwh ?? 0) || 0;
+      const odoRaw = r.odoKM ?? r.totalKM ?? r.mileage ?? r.odometer ?? r.odo;
+      const odoVal = odoRaw !== undefined && odoRaw !== null && !isNaN(Number(odoRaw)) ? Number(odoRaw) : undefined;
+      const socRaw = r.afterSOC ?? r.currentSOC ?? r.endSoc ?? r.soc ?? r.battery ?? r.batteryPercent;
+      const socVal = socRaw !== undefined && socRaw !== null && String(socRaw) !== '' && !isNaN(Number(socRaw)) ? Number(socRaw) : undefined;
+
       // Fingerprint to avoid duplicate display if record was mirrored from a log
-      seenRecordDatesAndCosts.add(`${dateStr}_${r.amountHKD}_${r.type}`);
-      const odoVal = r.odoKM ?? r.odometer;
-      if (odoVal !== undefined && odoVal !== null) {
+      seenRecordDatesAndCosts.add(`${dateStr}_${resolvedAmount}_${r.type}`);
+      if (odoVal !== undefined && odoVal > 0) {
         seenRecordOdos.add(`${dateStr}_${odoVal}`);
       }
       seenRecordTimestamps.add(Math.floor(timestampMillis / 60000));
@@ -139,15 +149,15 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
         source: 'record',
         rawRecord: r,
         type: r.type,
-        amountHKD: Number(r.amountHKD) || 0,
-        kwhAdded: Number(r.kwhAdded) || 0,
+        amountHKD: resolvedAmount,
+        kwhAdded: resolvedKwh,
         location: r.location || '',
         notes: r.notes || '',
         dateStr,
         timeStr,
         timestampMillis,
-        odometer: r.odoKM ?? r.odometer,
-        currentSOC: r.currentSOC ?? r.endSoc ?? (r as any).batteryPercent,
+        odometer: odoVal,
+        currentSOC: socVal,
         consumption: r.consumption,
         tripKM: r.tripKM,
         deltaSOC: r.deltaSOC,
@@ -157,7 +167,11 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
 
     // 2. Process items from `logs` (legacy or driving logs without duplicate record)
     logs.forEach(l => {
-      const dateObj = l.timestamp?.toDate ? l.timestamp.toDate() : new Date(l.timestamp as any);
+      const rawDate = l.timestamp ?? l.recordDate ?? l.date;
+      const dateObjRaw = rawDate && typeof (rawDate as any).toDate === 'function'
+        ? (rawDate as any).toDate()
+        : new Date(rawDate as any);
+      const dateObj = isNaN(dateObjRaw.getTime()) ? new Date() : dateObjRaw;
       const dateStr = l.date || format(dateObj, 'yyyy-MM-dd');
       const timeStr = format(dateObj, 'HH:mm');
       const timestampMillis = dateObj.getTime();
@@ -165,40 +179,46 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
       const logType: RecordType | 'drive' = isCharge ? 'charging' : 'driving';
 
       // If we already have this record from the records collection, don't show duplicate
-      const logOdo = Number(l.odo ?? l.odometer ?? 0);
+      const logOdo = Number(l.odoKM ?? l.totalKM ?? l.mileage ?? l.odo ?? l.odometer ?? 0);
+      const logCost = Number(l.amountHKD ?? l.amount ?? l.cost ?? 0) || 0;
       if (logOdo > 0 && seenRecordOdos.has(`${dateStr}_${logOdo}`)) {
         return;
       }
       const logMinute = Math.floor(timestampMillis / 60000);
-      if (seenRecordTimestamps.has(logMinute) && (logType === 'driving' || seenRecordDatesAndCosts.has(`${dateStr}_${l.cost || 0}_${logType}`))) {
+      if (seenRecordTimestamps.has(logMinute) && (logType === 'driving' || seenRecordDatesAndCosts.has(`${dateStr}_${logCost}_${logType}`))) {
         return;
       }
-      const fp = `${dateStr}_${l.cost || 0}_${logType}`;
-      if (seenRecordDatesAndCosts.has(fp) && (l.cost || 0) > 0) {
+      const fp = `${dateStr}_${logCost}_${logType}`;
+      if (seenRecordDatesAndCosts.has(fp) && logCost > 0) {
         return;
       }
 
-      // Estimate kwh from batteryDiff if charging
+      // Estimate kwh from batteryDiff only if charging and no explicit kwhAdded/kwh stored
       const batteryCapacity = vehicle?.batteryCapacity || 100;
       const kwhEst = isCharge && l.batteryDiff ? (l.batteryDiff / 100) * batteryCapacity : 0;
+      const explicitKwh = l.kwhAdded ?? l.kwh;
+      const resolvedKwh = explicitKwh !== undefined && explicitKwh !== null && !isNaN(Number(explicitKwh))
+        ? Number(explicitKwh)
+        : kwhEst;
+      const resolvedSoc = Number(l.afterSOC ?? l.currentSOC ?? l.soc ?? l.battery ?? l.batteryPercent ?? 100);
 
       items.push({
         id: `log_${l.id}`,
         source: 'log',
         rawLog: l,
         type: logType,
-        amountHKD: Number(l.cost) || 0,
-        kwhAdded: Number((l as any).kwhAdded ?? kwhEst) || 0,
+        amountHKD: logCost,
+        kwhAdded: resolvedKwh || 0,
         location: l.location || '',
-        notes: (l as any).notes || (isCharge ? '車輛充電日誌' : '行駛日誌'),
+        notes: l.notes || (isCharge ? '車輛充電日誌' : '行駛日誌'),
         dateStr,
         timeStr,
         timestampMillis,
-        odometer: Number(l.odo ?? l.odometer ?? 0),
-        batteryPercent: Number(l.soc ?? l.batteryPercent ?? 100),
+        odometer: logOdo,
+        batteryPercent: resolvedSoc,
         segmentDiff: Number(l.segmentDiff ?? l.batteryDiff ?? 0),
-        currentSOC: Number(l.soc ?? l.batteryPercent ?? 100),
-        consumption: (l as any).consumption ? Number((l as any).consumption) : undefined
+        currentSOC: resolvedSoc,
+        consumption: l.consumption !== undefined ? Number(l.consumption) : undefined
       });
     });
 
@@ -206,7 +226,7 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
     items.sort((a, b) => a.timestampMillis - b.timestampMillis);
 
     const batteryCapacity = vehicle?.batteryCapacity || 100;
-    let lastKnownOdo: number | null = vehicle?.initialOdometer || null;
+    let lastKnownOdo: number | null = (vehicle as any)?.initialOdometer || null;
     let lastKnownSOC: number | null = null;
 
     for (let i = 0; i < items.length; i++) {
@@ -215,59 +235,64 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
       const isCharging = item.type === 'charging';
 
       // 1. 計算增量里程（Trip KM / diffKM Calculation）
-      // 無論該筆記錄是「日常行車」還是「充電補能」，只要當前記錄的 totalKM（或 odoKM）大於上一筆記錄的 totalKM，就必須計算行駛差額：
+      // 永遠優先由最新排序後的前後 ODO 即時重算差額，避免編輯後殘留舊 tripKM/odoDiff
       const currentKM = Number(
         item.rawRecord?.odoKM ??
-        (item.rawRecord as any)?.totalKM ??
-        (item.rawRecord as any)?.odometer ??
+        item.rawRecord?.totalKM ??
+        item.rawRecord?.mileage ??
+        item.rawRecord?.odometer ??
         item.odometer ??
+        item.rawLog?.odoKM ??
+        item.rawLog?.totalKM ??
+        item.rawLog?.mileage ??
         item.rawLog?.odo ??
         item.rawLog?.odometer ??
         0
       );
 
       let diffKM = 0;
-      if (item.tripKM && item.tripKM > 0) {
-        diffKM = item.tripKM;
-      } else if (item.rawLog?.odoDiff && item.rawLog.odoDiff > 0) {
-        diffKM = item.rawLog.odoDiff;
-      } else if (currentKM > 0 && lastKnownOdo && lastKnownOdo > 0 && currentKM > lastKnownOdo) {
+      if (currentKM > 0 && lastKnownOdo && lastKnownOdo > 0) {
         const diff = currentKM - lastKnownOdo;
         if (diff > 0 && diff < 5000) {
           diffKM = diff;
         }
+      } else if (item.tripKM && item.tripKM > 0) {
+        diffKM = item.tripKM;
+      } else if (item.rawLog?.odoDiff && item.rawLog.odoDiff > 0) {
+        diffKM = item.rawLog.odoDiff;
       }
 
       item.diffKM = diffKM;
-      if (diffKM > 0) item.tripKM = diffKM;
+      item.tripKM = diffKM > 0 ? diffKM : undefined;
 
       if (isDriving) {
-        const currentSOC = item.currentSOC ?? item.rawRecord?.currentSOC ?? item.batteryPercent ?? item.rawLog?.soc;
-        let tripKM = diffKM > 0 ? diffKM : (item.tripKM || (item.rawRecord as any)?.tripKM || item.rawLog?.odoDiff);
+        const currentSOC = item.currentSOC ?? item.rawRecord?.afterSOC ?? item.rawRecord?.currentSOC ?? item.batteryPercent ?? item.rawLog?.soc;
+        const tripKM = diffKM > 0 ? diffKM : undefined;
 
-        // 2. 該程耗電百分比 (deltaSOC)
-        let deltaSOC: number | undefined = item.deltaSOC || (item.rawRecord as any)?.deltaSOC;
-        if (deltaSOC === undefined) {
-          if (currentSOC !== undefined && lastKnownSOC !== undefined) {
-            deltaSOC = currentSOC - lastKnownSOC;
-          } else if (item.segmentDiff && item.segmentDiff > 0) {
-            deltaSOC = -item.segmentDiff;
-          } else if ((item.rawRecord as any)?.startSoc && currentSOC !== undefined) {
-            deltaSOC = currentSOC - (item.rawRecord as any).startSoc;
-          }
+        // 2. 該程耗電百分比 (deltaSOC)：優先依排序後相鄰 SOC 即時重算
+        let deltaSOC: number | undefined;
+        if (currentSOC !== undefined && lastKnownSOC !== null) {
+          deltaSOC = Number((currentSOC - lastKnownSOC).toFixed(1));
+        } else if (item.deltaSOC !== undefined) {
+          deltaSOC = item.deltaSOC;
+        } else if (item.segmentDiff && item.segmentDiff > 0) {
+          deltaSOC = -item.segmentDiff;
+        } else if (item.rawRecord?.startSoc !== undefined && currentSOC !== undefined) {
+          deltaSOC = currentSOC - item.rawRecord.startSoc;
         }
 
         // 3. 該程平均電耗 (kWh/100km):
-        // 優先顯示手動填寫值；若無手動填寫，則依公式自動計算：
-        // 該程電耗 = (ΔSOC% * batteryCapacity / ΔKM) * 100
-        let calculatedConsumption: string | undefined = item.calculatedConsumption || (item.rawRecord as any)?.calculatedConsumption;
-        if (!item.consumption && !calculatedConsumption && tripKM && tripKM > 0 && deltaSOC && deltaSOC < 0) {
+        // 優先顯示手動填寫值；若無手動填寫，則依即時差額自動計算
+        let calculatedConsumption: string | undefined;
+        if (!item.consumption && tripKM && tripKM > 0 && deltaSOC !== undefined && deltaSOC < 0) {
           const dropPercent = Math.abs(deltaSOC);
           const energyUsedKwh = (dropPercent / 100) * batteryCapacity;
           const kwhPer100Km = (energyUsedKwh / tripKM) * 100;
           if (kwhPer100Km > 0 && kwhPer100Km < 80) {
             calculatedConsumption = kwhPer100Km.toFixed(1);
           }
+        } else if (!item.consumption && item.calculatedConsumption) {
+          calculatedConsumption = item.calculatedConsumption;
         }
 
         item.tripKM = tripKM;
@@ -280,10 +305,10 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
         if (currentSOC !== undefined && currentSOC >= 0) lastKnownSOC = currentSOC;
       } else if (isCharging) {
         // 充電補能節點：計算插槍充電前該段行程的電耗
-        let calculatedConsumption: string | undefined = item.calculatedConsumption || (item.rawRecord as any)?.calculatedConsumption;
+        let calculatedConsumption: string | undefined;
 
         // 情況 A：若記錄有 startSoc 且上一節點有已知 SOC，依行車耗電 SOC 計算電耗
-        if (!calculatedConsumption && diffKM > 0 && item.rawRecord?.startSoc !== undefined && lastKnownSOC !== null && lastKnownSOC > item.rawRecord.startSoc) {
+        if (diffKM > 0 && item.rawRecord?.startSoc !== undefined && lastKnownSOC !== null && lastKnownSOC > item.rawRecord.startSoc) {
           const dropPercent = lastKnownSOC - item.rawRecord.startSoc;
           const energyUsedKwh = (dropPercent / 100) * batteryCapacity;
           const kwhPer100Km = (energyUsedKwh / diffKM) * 100;
@@ -593,28 +618,49 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
 
   const handleItemClick = (item: TimelineItem) => {
     if (item.source === 'record' && item.rawRecord) {
-      onRecordClick({ ...item.rawRecord, _source: 'record' });
+      onRecordClick({
+        ...item.rawRecord,
+        collectionName: 'records',
+        _source: 'record'
+      });
     } else if (item.rawLog) {
-      const l = item.rawLog as any;
+      const l = item.rawLog;
       const isCharge = l.isCharging || l.type === 'charge';
       const rawLoc = (l.location || '').trim();
       const batteryCapacity = vehicle?.batteryCapacity || 100;
       const kwhEst = isCharge && l.batteryDiff ? Number(((l.batteryDiff / 100) * batteryCapacity).toFixed(2)) : 0;
+      const resolvedAmount = Number(l.amountHKD ?? l.amount ?? l.cost ?? 0);
+      const resolvedKwh = Number(l.kwhAdded ?? l.kwh ?? kwhEst ?? 0);
+      const resolvedOdo = l.odoKM ?? l.totalKM ?? l.mileage ?? l.odo ?? l.odometer;
+      const resolvedSoc = l.afterSOC ?? l.currentSOC ?? l.soc ?? l.battery ?? l.batteryPercent;
 
       onRecordClick({
         id: l.id,
         userId: l.userId,
         vehicleId: l.vehicleId,
         plateNumber: l.plateNumber,
+        collectionName: 'vehicleLogs',
         type: isCharge ? 'charging' : 'driving',
-        amountHKD: Number(l.cost ?? 0),
-        kwhAdded: Number(l.kwhAdded ?? kwhEst ?? 0),
+        amountHKD: resolvedAmount,
+        amount: resolvedAmount,
+        cost: resolvedAmount,
+        kwhAdded: resolvedKwh,
+        kwh: resolvedKwh,
         location: rawLoc === '日常行車' ? '' : rawLoc,
         recordDate: l.timestamp,
+        timestamp: l.timestamp,
+        date: l.date,
         notes: l.notes || '',
-        odoKM: l.odoKM ?? l.odo ?? l.odometer ?? l.mileage ?? l.km,
-        odometer: l.odometer ?? l.odo ?? l.odoKM ?? l.mileage ?? l.km,
-        currentSOC: l.currentSOC ?? l.soc ?? l.battery ?? l.batteryPercent,
+        odoKM: resolvedOdo,
+        totalKM: resolvedOdo,
+        mileage: resolvedOdo,
+        odometer: resolvedOdo,
+        odo: resolvedOdo,
+        currentSOC: resolvedSoc,
+        afterSOC: resolvedSoc,
+        soc: resolvedSoc,
+        battery: resolvedSoc,
+        batteryPercent: resolvedSoc,
         consumption: l.consumption !== undefined ? Number(l.consumption) : undefined,
         _source: 'log'
       });
@@ -1054,9 +1100,9 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
                           </div>
 
                           <div className="flex items-center gap-2 text-[11px] font-mono text-white/50 truncate flex-wrap">
-                            {(item.rawRecord?.odoKM || (item.rawRecord as any)?.totalKM || item.odometer) ? (
+                            {(item.rawRecord?.odoKM || item.rawRecord?.totalKM || item.rawRecord?.mileage || item.odometer) ? (
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span>總里程: {((item.rawRecord?.odoKM ?? (item.rawRecord as any)?.totalKM ?? item.odometer) as number).toLocaleString()} KM</span>
+                                <span>總里程: {Number(item.rawRecord?.odoKM ?? item.rawRecord?.totalKM ?? item.rawRecord?.mileage ?? item.odometer).toLocaleString()} KM</span>
                                 {item.diffKM !== undefined && item.diffKM > 0 && (
                                   <span className="text-[#d4ff00] font-bold text-[10px] bg-[#d4ff00]/15 border border-[#d4ff00]/30 px-1.5 py-0.2 rounded-md inline-flex items-center">
                                     (+{item.diffKM} KM)
@@ -1066,7 +1112,7 @@ export const LogsHistory: React.FC<LogsHistoryProps> = ({
                             ) : null}
                             {item.notes ? (
                               <span className="truncate">{item.notes}</span>
-                            ) : !(item.rawRecord?.odoKM || (item.rawRecord as any)?.totalKM || item.odometer) ? (
+                            ) : !(item.rawRecord?.odoKM || item.rawRecord?.totalKM || item.rawRecord?.mileage || item.odometer) ? (
                               <span className="text-white/20">無詳細備註</span>
                             ) : null}
                           </div>

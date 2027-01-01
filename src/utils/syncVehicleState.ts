@@ -17,7 +17,7 @@ const getRecordTimeMs = (item: any): number => {
 };
 
 const getRecordOdo = (item: any): number => {
-  const raw = item?.odoKM ?? item?.totalKM ?? item?.odometer ?? item?.odo;
+  const raw = item?.odoKM ?? item?.totalKM ?? item?.mileage ?? item?.odometer ?? item?.odo;
   const num = Number(raw);
   return !isNaN(num) && num > 0 ? num : 0;
 };
@@ -26,6 +26,7 @@ const isOdoEligibleRecord = (r: any): boolean => {
   if (!r) return false;
   if (r.odoKM !== undefined && r.odoKM !== null && Number(r.odoKM) > 0) return true;
   if (r.totalKM !== undefined && r.totalKM !== null && Number(r.totalKM) > 0) return true;
+  if (r.mileage !== undefined && r.mileage !== null && Number(r.mileage) > 0) return true;
   const t = String(r.type || '').toLowerCase();
   if (!t || t === 'driving' || t === 'charging' || t === 'drive' || t === 'charge' || t === 'maintenance') {
     return getRecordOdo(r) > 0;
@@ -55,7 +56,7 @@ const extractSocValue = (r: any): number | null => {
     const explicit = r.afterSOC ?? r.currentSOC;
     if (explicit === undefined || explicit === null || explicit === '') return null;
     const num = Number(explicit);
-    return !isNaN(num) ? num : null;
+    return !isNaN(num) ? Math.min(100, Math.max(0, num)) : null;
   }
 
   const raw = isCharging

@@ -36,6 +36,22 @@ const VALID_RECORD_TYPES: RecordType[] = [
   'other'
 ];
 
+function formatSaveError(err: any): string {
+  const raw = err?.message || String(err || '未知錯誤');
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.error) {
+      if (String(parsed.error).includes('permission') || String(parsed.error).includes('PERMISSION_DENIED')) {
+        return '權限不足，請重新登入後再試。';
+      }
+      return String(parsed.error);
+    }
+  } catch {
+    // Plain error message
+  }
+  return raw;
+}
+
 function normalizeRecordForEdit(rec: EditableRecordItem) {
   let resolvedType: RecordType = 'driving';
   if (rec.type && VALID_RECORD_TYPES.includes(rec.type)) {
@@ -46,17 +62,17 @@ function normalizeRecordForEdit(rec: EditableRecordItem) {
     resolvedType = 'driving';
   }
 
-  const rawOdo = rec.odoKM ?? rec.odometer ?? rec.odo ?? rec.totalKM ?? rec.mileage ?? rec.km;
+  const rawOdo = rec.odoKM ?? rec.totalKM ?? rec.mileage ?? rec.odometer ?? rec.odo ?? rec.km;
   const odoStr = rawOdo !== undefined && rawOdo !== null && String(rawOdo) !== '' ? String(rawOdo) : '';
 
-  const rawSoc = rec.currentSOC ?? rec.endSoc ?? rec.soc ?? rec.battery ?? rec.batteryPercent;
+  const rawSoc = rec.afterSOC ?? rec.currentSOC ?? rec.endSoc ?? rec.soc ?? rec.battery ?? rec.batteryPercent;
   const socStr = rawSoc !== undefined && rawSoc !== null && String(rawSoc) !== '' ? String(rawSoc) : '';
 
   const rawLocation = (rec.location || '').trim();
   const locationStr = rawLocation === '日常行車' ? '' : rawLocation;
 
-  const rawAmount = rec.amountHKD ?? rec.cost ?? 0;
-  const rawKwh = rec.kwhAdded ?? 0;
+  const rawAmount = rec.amountHKD ?? rec.amount ?? rec.cost ?? 0;
+  const rawKwh = rec.kwhAdded ?? rec.kwh ?? 0;
 
   const rawDate = rec.recordDate ?? rec.timestamp ?? rec.date;
   let dateObj = new Date();
@@ -112,34 +128,57 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
       const originalTime = format(initial.dateObj, 'HH:mm:ss');
       const combinedDate = new Date(`${dateStr}T${originalTime}`);
       const finalDate = isNaN(combinedDate.getTime()) ? new Date(dateStr) : combinedDate;
+      const finalDateStr = format(finalDate, 'yyyy-MM-dd');
+
+      const finalAmount = amountHKD !== '' && !isNaN(Number(amountHKD))
+        ? Math.max(0, parseFloat(Number(amountHKD).toFixed(2)))
+        : 0;
+      const finalKwh = type === 'charging' && kwhAdded !== '' && !isNaN(Number(kwhAdded))
+        ? Math.max(0, parseFloat(Number(kwhAdded).toFixed(2)))
+        : 0;
 
       const updateData: Partial<RecordItem> = {
+        collectionName: record.collectionName ?? (record._source === 'log' ? 'vehicleLogs' : 'records'),
         type,
-        amountHKD: amountHKD ? parseFloat(Number(amountHKD).toFixed(2)) : 0,
-        kwhAdded: type === 'charging' && kwhAdded ? parseFloat(Number(kwhAdded).toFixed(2)) : 0,
+        amountHKD: finalAmount,
+        amount: finalAmount,
+        cost: finalAmount,
+        kwhAdded: finalKwh,
+        kwh: finalKwh,
         location: location.trim(),
         notes: notes.trim(),
-        recordDate: finalDate as any
+        date: finalDateStr,
+        recordDate: finalDate as any,
+        timestamp: finalDate as any
       };
 
       if (type === 'driving' || type === 'charging') {
         if (odoKM !== '' && !isNaN(Number(odoKM))) {
-          updateData.odoKM = Number(odoKM);
-          updateData.odometer = Number(odoKM);
+          const odoVal = Math.max(0, Number(odoKM));
+          updateData.odoKM = odoVal;
+          updateData.totalKM = odoVal;
+          updateData.mileage = odoVal;
+          updateData.odometer = odoVal;
+          updateData.odo = odoVal;
         }
         if (currentSOC !== '' && !isNaN(Number(currentSOC))) {
-          updateData.currentSOC = Number(currentSOC);
-          updateData.endSoc = Number(currentSOC);
+          const socVal = Math.min(100, Math.max(0, Number(currentSOC)));
+          updateData.currentSOC = socVal;
+          updateData.soc = socVal;
+          updateData.battery = socVal;
+          updateData.afterSOC = socVal;
+          updateData.endSoc = socVal;
+          updateData.batteryPercent = socVal;
         }
         if (type === 'driving' && consumption !== '' && !isNaN(Number(consumption))) {
-          updateData.consumption = Number(consumption);
+          updateData.consumption = Math.max(0, Number(consumption));
         }
       }
 
       await onSave(record.id, updateData);
       onClose();
     } catch (err: any) {
-      setErrorMsg('儲存失敗：' + (err.message || '未知錯誤'));
+      setErrorMsg('儲存失敗：' + formatSaveError(err));
     } finally {
       setIsSubmitting(false);
     }
@@ -154,7 +193,7 @@ export const RecordEditModal: React.FC<RecordEditModalProps> = ({
       onClose();
     } catch (err: any) {
       setShowDeleteConfirm(false);
-      setErrorMsg('刪除失敗：' + (err.message || '未知錯誤'));
+      setErrorMsg('刪除失敗：' + formatSaveError(err));
     } finally {
       setIsSubmitting(false);
     }

@@ -375,12 +375,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     // 1. Process records collection items
     (records || []).forEach(r => {
-      const dateObj = r.recordDate?.toDate ? r.recordDate.toDate() : new Date(r.recordDate as any);
-      const dateStr = format(dateObj, 'yyyy-MM-dd');
+      const rawDate = r.recordDate ?? r.timestamp ?? r.date;
+      const dateObjRaw = rawDate && typeof (rawDate as any).toDate === 'function' ? (rawDate as any).toDate() : new Date(rawDate as any);
+      const dateObj = isNaN(dateObjRaw.getTime()) ? new Date() : dateObjRaw;
+      const dateStr = r.date || format(dateObj, 'yyyy-MM-dd');
       if (selectedMonth !== 'all' && !dateStr.startsWith(selectedMonth)) return;
 
-      const amt = Number(r.amountHKD) || 0;
-      const kwh = Number(r.kwhAdded) || 0;
+      const amt = Number(r.amountHKD ?? r.amount ?? r.cost ?? 0) || 0;
+      const kwh = Number(r.kwhAdded ?? r.kwh ?? 0) || 0;
 
       seenFingerprints.add(`${dateStr}_${amt}_${r.type}`);
       totalExpenditure += amt;
@@ -399,7 +401,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     // 2. Fallback / merge legacy logs for selected month
     filteredMonthLogs.forEach(l => {
       const dateStr = l.date || format(l.timestamp.toDate(), 'yyyy-MM-dd');
-      const amt = Number(l.cost) || 0;
+      const amt = Number(l.amountHKD ?? l.amount ?? l.cost ?? 0) || 0;
       const isCharge = l.isCharging || l.type === 'charge';
       const fp = `${dateStr}_${amt}_${isCharge ? 'charging' : 'drive'}`;
 
@@ -414,7 +416,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
           chargingCount++;
           const cap = vehicle?.batteryCapacity || 100;
           const kwhEst = l.batteryDiff ? (l.batteryDiff / 100) * cap : 0;
-          totalKwhAdded += kwhEst;
+          const explicitKwh = l.kwhAdded ?? l.kwh;
+          totalKwhAdded += (explicitKwh !== undefined && explicitKwh !== null && !isNaN(Number(explicitKwh)))
+            ? Number(explicitKwh)
+            : kwhEst;
         } else {
           otherCost += amt;
           otherCount++;

@@ -67,6 +67,7 @@ export default function App() {
   const [isInitializing, setIsInitializing] = useState(true);
   const [view, setView] = useState<'dashboard' | 'entry' | 'settings' | 'history' | 'admin' | 'messages' | 'activityList' | 'pollList' | 'groupBuy' | 'clubPerks'>('dashboard');
   const [editingRecord, setEditingRecord] = useState<EditableRecordItem | null>(null);
+  const [saveToast, setSaveToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [showParkingTimer, setShowParkingTimer] = useState(false);
   const [entryInitialData, setEntryInitialData] = useState<any>(null);
   const [showAddActionSheet, setShowAddActionSheet] = useState(false);
@@ -233,7 +234,9 @@ export default function App() {
     }
 
     const logIndex = evStore.logs.findIndex((l) => l.id === logId);
-    if (logIndex === -1) return;
+    if (logIndex === -1) {
+      throw new Error('找不到該筆行車記錄，請重新整理後再試。');
+    }
 
     const currentLog = evStore.logs[logIndex];
     const prevLog = evStore.logs[logIndex + 1]; // logs are desc by timestamp, so i+1 is older
@@ -1047,60 +1050,115 @@ export default function App() {
       </main>
 
       <AnimatePresence>
+        {saveToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            className={`fixed top-5 left-1/2 -translate-x-1/2 z-[10050] px-4 py-2.5 rounded-2xl border font-mono text-xs font-bold shadow-2xl backdrop-blur-xl ${
+              saveToast.type === 'error'
+                ? 'bg-red-950/90 border-red-500/60 text-red-200'
+                : 'bg-zinc-950/90 border-cyber-green/60 text-cyber-green shadow-[0_0_20px_rgba(204,255,0,0.25)]'
+            }`}
+          >
+            {saveToast.message}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
         {editingRecord && (
           <RecordEditModal
+            key={editingRecord.id}
             record={editingRecord}
             onSave={async (id, data) => {
-              if (editingRecord._source === 'log') {
-                if (data.type === 'driving' || data.type === 'charging') {
-                  const recordDateObj = data.recordDate instanceof Date ? data.recordDate : new Date(data.recordDate as any);
-                  const safeDate = isNaN(recordDateObj.getTime()) ? new Date() : recordDateObj;
-                  const logPayload: any = {
-                    timestamp: Timestamp.fromDate(safeDate),
-                    date: format(safeDate, 'yyyy-MM-dd'),
-                    cost: Number(data.amountHKD ?? 0),
-                    location: data.location ?? '',
-                    notes: data.notes ?? '',
-                    kwhAdded: data.type === 'charging' ? Number(data.kwhAdded ?? 0) : 0,
-                    isCharging: data.type === 'charging',
-                    type: data.type === 'charging' ? 'charge' : 'drive'
-                  };
-                  if (data.odometer !== undefined) {
-                    logPayload.odometer = Number(data.odometer);
-                    logPayload.odo = Number(data.odometer);
+              const targetCollection = data.collectionName ?? editingRecord.collectionName ?? (editingRecord._source === 'log' ? 'vehicleLogs' : 'records');
+              try {
+                if (targetCollection === 'vehicleLogs') {
+                  if (data.type === 'driving' || data.type === 'charging') {
+                    const recordDateObj = data.recordDate instanceof Date ? data.recordDate : new Date(data.recordDate as any);
+                    const safeDate = isNaN(recordDateObj.getTime()) ? new Date() : recordDateObj;
+                    const safeTs = Timestamp.fromDate(safeDate);
+                    const finalAmount = Number(data.amountHKD ?? data.amount ?? data.cost ?? 0);
+                    const finalKwh = data.type === 'charging' ? Number(data.kwhAdded ?? data.kwh ?? 0) : 0;
+
+                    const logPayload: any = {
+                      timestamp: safeTs,
+                      recordDate: safeTs,
+                      date: format(safeDate, 'yyyy-MM-dd'),
+                      cost: finalAmount,
+                      amountHKD: finalAmount,
+                      amount: finalAmount,
+                      location: data.location ?? '',
+                      notes: data.notes ?? '',
+                      kwhAdded: finalKwh,
+                      kwh: finalKwh,
+                      isCharging: data.type === 'charging',
+                      type: data.type === 'charging' ? 'charge' : 'drive'
+                    };
+                    const rawOdo = data.odoKM ?? data.totalKM ?? data.mileage ?? data.odometer;
+                    if (rawOdo !== undefined && rawOdo !== null && !isNaN(Number(rawOdo))) {
+                      const odoNum = Number(rawOdo);
+                      logPayload.odometer = odoNum;
+                      logPayload.odo = odoNum;
+                      logPayload.odoKM = odoNum;
+                      logPayload.totalKM = odoNum;
+                      logPayload.mileage = odoNum;
+                    }
+                    const rawSoc = data.afterSOC ?? data.currentSOC ?? data.soc ?? data.battery;
+                    if (rawSoc !== undefined && rawSoc !== null && !isNaN(Number(rawSoc))) {
+                      const socNum = Number(rawSoc);
+                      logPayload.batteryPercent = socNum;
+                      logPayload.soc = socNum;
+                      logPayload.currentSOC = socNum;
+                      logPayload.afterSOC = socNum;
+                      logPayload.battery = socNum;
+                    }
+                    if (data.consumption !== undefined) {
+                      logPayload.consumption = Number(data.consumption);
+                    }
+                    await handleUpdateLog(id, logPayload);
+                  } else {
+                    await evStore.addRecord({
+                      type: data.type || 'other',
+                      amountHKD: Number(data.amountHKD ?? data.amount ?? data.cost ?? 0),
+                      kwhAdded: Number(data.kwhAdded ?? data.kwh ?? 0),
+                      location: data.location ?? '',
+                      notes: data.notes ?? '',
+                      recordDate: data.recordDate,
+                      odometer: editingRecord.odometer
+                    });
+                    await handleDeleteLog(id);
                   }
-                  if (data.currentSOC !== undefined) {
-                    logPayload.batteryPercent = Number(data.currentSOC);
-                    logPayload.soc = Number(data.currentSOC);
-                  }
-                  if (data.consumption !== undefined) {
-                    logPayload.consumption = Number(data.consumption);
-                  }
-                  await handleUpdateLog(id, logPayload);
                 } else {
-                  await evStore.addRecord({
-                    type: data.type || 'other',
-                    amountHKD: Number(data.amountHKD ?? 0),
-                    kwhAdded: Number(data.kwhAdded ?? 0),
-                    location: data.location ?? '',
-                    notes: data.notes ?? '',
-                    recordDate: data.recordDate,
-                    odometer: editingRecord.odometer
-                  });
-                  await handleDeleteLog(id);
+                  await evStore.updateRecord(id, data);
                 }
-              } else {
-                await evStore.updateRecord(id, data);
+
+                setEditingRecord(null);
+                setSaveToast({ type: 'success', message: '✅ 修改已儲存，列表與首頁車況已同步更新' });
+                setTimeout(() => setSaveToast(null), 2600);
+              } catch (err: any) {
+                setSaveToast({ type: 'error', message: '❌ 儲存失敗，請檢查欄位或重試' });
+                setTimeout(() => setSaveToast(null), 3500);
+                throw err;
               }
-              setEditingRecord(null);
             }}
             onDelete={async (id) => {
-              if (editingRecord._source === 'log') {
-                await handleDeleteLog(id);
-              } else {
-                await evStore.deleteRecord(id);
+              const targetCollection = editingRecord.collectionName ?? (editingRecord._source === 'log' ? 'vehicleLogs' : 'records');
+              try {
+                if (targetCollection === 'vehicleLogs') {
+                  await handleDeleteLog(id);
+                } else {
+                  await evStore.deleteRecord(id);
+                }
+                setEditingRecord(null);
+                setSaveToast({ type: 'success', message: '🗑️ 記錄已刪除，首頁里程與電量已自動回退' });
+                setTimeout(() => setSaveToast(null), 2600);
+              } catch (err: any) {
+                setSaveToast({ type: 'error', message: '❌ 刪除失敗，請稍後再試' });
+                setTimeout(() => setSaveToast(null), 3500);
+                throw err;
               }
-              setEditingRecord(null);
             }}
             onClose={() => setEditingRecord(null)}
           />
